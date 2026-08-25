@@ -1,0 +1,149 @@
+# KRONOS — Sistema de Horarios ETEC Bento Quirino
+
+Aplicacao web administrativa para cadastrar o modelo academico, configurar disponibilidade docente, gerar horarios automaticamente respeitando restricoes, ajusta-los manualmente com validacao de conflitos e exporta-los em PDF.
+
+Spec canonica do projeto: [`docs/SPEC-KRONOS.md`](docs/SPEC-KRONOS.md)
+
+## Stack
+
+- Next.js 15 (App Router, Node runtime nas API routes) + TypeScript strict
+- Tailwind CSS v4
+- Prisma ORM + SQLite (`DATABASE_URL="file:./dev.db"`)
+- bcryptjs (hash de senha), iron-session (cookie httpOnly `kronos_session`), Zod (validacao)
+- Vitest (testes)
+
+## Rodando do zero
+
+1. **Requisitos:** Node.js 20+ e npm.
+2. **Instalar dependencias:**
+
+   ```bash
+   npm install
+   ```
+
+3. **Configurar ambiente** — copie `.env.example` para `.env` e preencha:
+
+   ```bash
+   DATABASE_URL="file:./dev.db"
+   AUTH_USERNAME="seu_usuario_admin"
+   AUTH_PASSWORD_HASH=\$2b\$10\$...60.caracteres.escaped...
+   SESSION_SECRET="<segredo aleatorio com >= 32 caracteres>"
+   NODE_ENV=development
+   PORT=3000
+   ```
+
+   Gere um hash bcrypt da sua senha (a senha nunca fica em texto puro no env):
+
+   ```bash
+   node -e "console.log(require('bcryptjs').hashSync('suaSenhaForte', 10))"
+   ```
+
+   **IMPORTANTE — como gravar o hash no `.env`:** o Next.js expande referencias `$VAR` dentro dos valores do `.env` (dotenv-expand), e um hash bcrypt contem varios `$`. Grave o hash escapando cada `$` como `\$` e SEM aspas envolvendo o valor:
+
+   ```bash
+   AUTH_PASSWORD_HASH=\$2b\$10\$Nt6...
+   ```
+
+   Aspas simples NAO protegem (a expansao acontece mesmo dentro delas). O valor carregado em runtime sai limpo: exatamente 60 caracteres, comecando com `$2b$10$`, sem barras invertidas. Se gravar sem escape, o valor chega corrompido ao servidor e o login falha. Para conferir o que o Next realmente le:
+
+   ```bash
+   node -e "require('@next/env').loadEnvConfig('.'); const b=require('bcryptjs'); b.compare('suaSenhaForte', process.env.AUTH_PASSWORD_HASH).then(r=>console.log('hash ok:', r, '| len:', process.env.AUTH_PASSWORD_HASH.length))"
+   ```
+
+   Gere um segredo de sessao aleatorio:
+
+   ```bash
+   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+   ```
+
+   `.env` esta fora do git. Credenciais vivem SOMENTE em variaveis de ambiente.
+
+4. **Migrar o banco:**
+
+   ```bash
+   npm run db:migrate
+   ```
+
+5. **(Opcional) Popular dados de exemplo** — 1 curso (Informatica/INF), 3 periodos x 6 aulas, 2 turmas, ~6 disciplinas e 3 docentes com disponibilidade parcial:
+
+   ```bash
+   npm run db:seed
+   ```
+
+   O seed limpa e recria os dados de exemplo a cada execucao e NAO cria usuario (o usuario vem do env). Para limpar tudo, basta rodar o seed novamente ou apagar `prisma/dev.db`.
+
+6. **Desenvolvimento:**
+
+   ```bash
+   npm run dev
+   ```
+
+7. **Build de producao:**
+
+   ```bash
+   npm run build && npm start
+   ```
+
+## Scripts
+
+| Script | Descricao |
+|---|---|
+| `npm run dev` | Servidor de desenvolvimento |
+| `npm run build` | `prisma generate` + build de producao |
+| `npm start` | Servidor de producao |
+| `npm run db:migrate` | Migracoes Prisma (desenvolvimento) |
+| `npm run db:seed` | Seed de dados de exemplo |
+| `npm run db:studio` | Prisma Studio |
+| `npm test` | Testes (Vitest) |
+
+## Autenticacao
+
+Conta unica administrativa temporaria, isolada em `src/lib/auth.ts`:
+
+- Usuario/senha comparados contra `AUTH_USERNAME` / `AUTH_PASSWORD_HASH` (bcryptjs).
+- Sessao em cookie httpOnly assinado (`kronos_session`, iron-session) com TTL de 8h.
+- `src/middleware.ts` protege `/admin/**` e `/api/**` (exceto `POST /api/auth/login`); sem sessao, APIs recebem 401 padronizado e paginas admin sao redirecionadas para `/login`.
+- Falha de login retorna mensagem generica "Credenciais invalidas"; senha nunca e logada.
+- Para trocar por sistema real de usuarios futuramente, substitua apenas `src/lib/auth.ts` + o schema de `User`.
+
+## Contrato de API
+
+Envelope unico de erro: `{ "error": { "code": "VALIDATION_ERROR|CONFLICT|AUTH_ERROR|SYSTEM_ERROR", "message": "...", "details": {} } }` (HTTP 400/409/401/500; nunca vaza stack).
+
+| Metodo & Rota | Descricao |
+|---|---|
+| `POST /api/auth/login` | `{username,password}` → cookie httpOnly |
+| `POST /api/auth/logout` | Encerra sessao |
+| `GET /api/auth/me` | `{authenticated,username}` |
+| `GET/POST /api/courses`, `PATCH/DELETE /api/courses/[id]` | CRUD cursos |
+| `GET(?courseId=)/POST /api/class-groups`, `PATCH/DELETE /api/class-groups/[id]` | CRUD turmas |
+| `GET /api/periods`, `PATCH/DELETE /api/periods/[id]` | Periodos (lessonsCount configuravel) |
+| `GET(?courseId=)/POST /api/subjects`, `PATCH/DELETE /api/subjects/[id]` | CRUD disciplinas |
+| `GET/POST /api/teachers`, `PATCH/DELETE /api/teachers/[id]` | CRUD docentes |
+| `GET/PUT /api/teachers/[id]/availability` | PUT = grade completa (bulk replace) |
+| `POST /api/schedules/generate` | Geracao automatica — 501 ate integracao da engine |
+| `GET/POST /api/schedules`, `GET/PATCH/DELETE /api/schedules/[id]` | Listar/criar/abrir/status/arquivar |
+| `PATCH /api/schedules/[id]/entries/[entryId]` | Move entrada `{dayOfWeek,lessonNumber}`; invalido → 409 + conflitos detalhados |
+
+Notas de comportamento:
+
+- Delecoes com registros vinculados retornam `409 CONFLICT` (nunca destroem dados silenciosamente).
+- `POST /api/schedules` cria um novo horario (nova versao); `version` incrementa a cada salvamento com entradas novas via criacao de novo schedule.
+- O movimento de entradas hoje valida conflitos estruturais (turma/docente duplicados no slot e limite de aulas do periodo); a validacao semantica completa passa a usar `validateMove` da engine na integracao (Onda 3).
+- `POST /api/export/pdf` sera implementada pelo modulo de PDF.
+
+## Estrutura relevante
+
+```
+prisma/schema.prisma        modelo de dados (contrato SPEC secao 5)
+scripts/seed.ts             seed opcional de dados de exemplo
+src/middleware.ts           protecao de rotas
+src/lib/db.ts               cliente Prisma singleton
+src/lib/session.ts          iron-session
+src/lib/auth.ts             autenticacao (isolada p/ troca futura)
+src/lib/errors.ts           ApiError + envelope unico
+src/lib/api-helpers.ts      helpers de rota (jsonOk/handleApiError/parseJsonBody)
+src/lib/validation.ts       schemas Zod de toda entrada
+src/lib/kronos/types.ts     tipos compartilhados do time (SPEC secao 6)
+src/app/api/**              rotas da API
+```
