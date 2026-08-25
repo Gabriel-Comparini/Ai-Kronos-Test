@@ -1,17 +1,20 @@
 "use client";
 
 import {
+  Children,
   createContext,
+  isValidElement,
   useCallback,
   useContext,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
-  type SelectHTMLAttributes,
 } from "react";
 import { cn } from "./utils";
 import { IconAlert, IconCheck, IconChevronDown, IconSearch, IconX } from "./icons";
@@ -153,32 +156,318 @@ export function Input({
   );
 }
 
+interface SelectOptionData {
+  value: string;
+  label: ReactNode;
+  searchText: string;
+  disabled: boolean;
+}
+
+function reactNodeToText(node: ReactNode): string {
+  if (typeof node === "string") return node;
+  if (typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(reactNodeToText).join("");
+  if (isValidElement(node)) {
+    return reactNodeToText((node.props as { children?: ReactNode }).children);
+  }
+  return "";
+}
+
+function extractSelectOptions(children: ReactNode): SelectOptionData[] {
+  const options: SelectOptionData[] = [];
+  Children.forEach(children, (child) => {
+    if (!isValidElement(child)) return;
+    const props = child.props as {
+      value?: unknown;
+      children?: ReactNode;
+      disabled?: boolean;
+    };
+    const label = props.children ?? "";
+    options.push({
+      value:
+        props.value === undefined || props.value === null
+          ? ""
+          : String(props.value),
+      label,
+      searchText: reactNodeToText(label).trim().toLowerCase(),
+      disabled: Boolean(props.disabled),
+    });
+  });
+  return options;
+}
+
+export interface SelectProps {
+  id?: string;
+  name?: string;
+  disabled?: boolean;
+  invalid?: boolean;
+  className?: string;
+  value?: string | number | null;
+  children?: ReactNode;
+  onChange?: (event: { target: { value: string } }) => void;
+  "aria-label"?: string;
+  "aria-describedby"?: string;
+}
+
 export function Select({
-  className,
+  id,
+  name,
+  disabled,
   invalid,
+  className,
+  value,
   children,
-  ...rest
-}: SelectHTMLAttributes<HTMLSelectElement> & { invalid?: boolean }) {
+  onChange,
+  "aria-label": ariaLabel,
+  "aria-describedby": ariaDescribedBy,
+}: SelectProps) {
+  const options = useMemo(() => extractSelectOptions(children), [children]);
+  const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const [dropUp, setDropUp] = useState(false);
+  const [dropWidth, setDropWidth] = useState<number>();
+  const rootRef = useRef<HTMLSpanElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const listId = useId();
+  const typeahead = useRef({ search: "", timer: 0 });
+
+  const stringValue =
+    value === undefined || value === null ? "" : String(value);
+  const selectedIndex = options.findIndex(
+    (option) => option.value === stringValue,
+  );
+  const selected = selectedIndex >= 0 ? options[selectedIndex] : undefined;
+
+  const closeListbox = useCallback((refocus = false) => {
+    setOpen(false);
+    setActiveIndex(-1);
+    if (refocus) buttonRef.current?.focus();
+  }, []);
+
+  const openListbox = useCallback(() => {
+    const rect = buttonRef.current?.getBoundingClientRect();
+    if (rect) {
+      const estimatedHeight = Math.min(options.length * 36 + 8, 264);
+      setDropUp(
+        rect.bottom + estimatedHeight > window.innerHeight &&
+          rect.top - estimatedHeight > 8,
+      );
+      setDropWidth(rect.width);
+    }
+    const firstEnabled = options.findIndex((option) => !option.disabled);
+    setActiveIndex(selectedIndex >= 0 ? selectedIndex : firstEnabled);
+    setOpen(true);
+  }, [options, selectedIndex]);
+
+  const commit = useCallback(
+    (index: number) => {
+      const option = options[index];
+      if (!option || option.disabled) return;
+      if (option.value !== stringValue) {
+        onChange?.({ target: { value: option.value } });
+      }
+      closeListbox(true);
+    },
+    [options, stringValue, onChange, closeListbox],
+  );
+
+  const moveActive = useCallback(
+    (from: number, delta: number) => {
+      const count = options.length;
+      if (count === 0) return;
+      let index = from;
+      for (let step = 0; step < count; step += 1) {
+        index = (index + delta + count) % count;
+        if (!options[index]?.disabled) break;
+      }
+      setActiveIndex(index);
+    },
+    [options],
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (
+        rootRef.current &&
+        event.target instanceof Node &&
+        !rootRef.current.contains(event.target)
+      ) {
+        setOpen(false);
+        setActiveIndex(-1);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || activeIndex < 0) return;
+    listRef.current
+      ?.querySelector<HTMLElement>(`[data-option-index="${activeIndex}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [open, activeIndex]);
+
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (!open) {
+      if (["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) {
+        event.preventDefault();
+        openListbox();
+      }
+      return;
+    }
+    switch (event.key) {
+      case "ArrowDown":
+        event.preventDefault();
+        moveActive(activeIndex, 1);
+        break;
+      case "ArrowUp":
+        event.preventDefault();
+        moveActive(activeIndex, -1);
+        break;
+      case "Home":
+      case "End": {
+        event.preventDefault();
+        const enabledIndexes = options
+          .map((option, index) => ({ option, index }))
+          .filter(({ option }) => !option.disabled)
+          .map(({ index }) => index);
+        if (enabledIndexes.length > 0) {
+          const next =
+            event.key === "Home"
+              ? enabledIndexes[0]
+              : enabledIndexes[enabledIndexes.length - 1];
+          if (next !== undefined) setActiveIndex(next);
+        }
+        break;
+      }
+      case "Enter":
+      case " ":
+        event.preventDefault();
+        commit(activeIndex);
+        break;
+      case "Escape":
+        event.preventDefault();
+        event.stopPropagation();
+        closeListbox(true);
+        break;
+      case "Tab":
+        closeListbox(false);
+        break;
+      default: {
+        if (
+          event.key.length !== 1 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey
+        ) {
+          return;
+        }
+        event.preventDefault();
+        window.clearTimeout(typeahead.current.timer);
+        typeahead.current.search += event.key.toLowerCase();
+        typeahead.current.timer = window.setTimeout(() => {
+          typeahead.current.search = "";
+        }, 600);
+        const query = typeahead.current.search;
+        for (let step = 1; step <= options.length; step += 1) {
+          const index = (activeIndex + step) % options.length;
+          const option = options[index];
+          if (option && !option.disabled && option.searchText.startsWith(query)) {
+            setActiveIndex(index);
+            return;
+          }
+        }
+      }
+    }
+  };
+
   return (
-    <span className="relative block">
-      <select
+    <span ref={rootRef} className="relative block">
+      <button
+        ref={buttonRef}
+        type="button"
+        id={id}
+        name={name}
+        role="combobox"
+        aria-label={ariaLabel}
+        aria-describedby={ariaDescribedBy}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        aria-controls={open ? `${listId}-list` : undefined}
+        aria-activedescendant={
+          open && activeIndex >= 0 ? `${listId}-opt-${activeIndex}` : undefined
+        }
+        aria-invalid={invalid || undefined}
+        disabled={disabled}
+        onClick={() => (open ? closeListbox(false) : openListbox())}
+        onKeyDown={onKeyDown}
         className={cn(
           controlClass,
-          "appearance-none pr-9",
+          "flex items-center justify-between gap-2 text-left focus-visible:outline-none",
+          open && "border-mist ring-1 ring-mist/30",
           invalid &&
             "border-coral-red/60 focus:border-coral-red focus:ring-coral-red/30",
           className,
         )}
-        aria-invalid={invalid || undefined}
-        {...rest}
       >
-        {children}
-      </select>
+        <span className="min-w-0 truncate">{selected ? selected.label : ""}</span>
+      </button>
       <IconChevronDown
         width={14}
         height={14}
-        className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-fog"
+        aria-hidden
+        className={cn(
+          "pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-fog transition-transform duration-150",
+          open && "rotate-180 text-paper",
+        )}
       />
+      {open && (
+        <div
+          ref={listRef}
+          id={`${listId}-list`}
+          role="listbox"
+          className="absolute inset-x-0 z-30 max-h-64 overflow-y-auto rounded-md bg-obsidian p-1 shadow-elevated hairline"
+          style={{ ...(dropUp ? { bottom: "calc(100% + 4px)" } : { top: "calc(100% + 4px)" }), ...(dropWidth ? { width: dropWidth } : null) }}
+        >
+          {options.map((option, index) => {
+            const isSelected = index === selectedIndex;
+            const isActive = index === activeIndex;
+            return (
+              <div
+                key={`${option.value}\u0000${index}`}
+                data-option-index={index}
+                id={`${listId}-opt-${index}`}
+                role="option"
+                aria-selected={isSelected}
+                aria-disabled={option.disabled || undefined}
+                onMouseDown={(event) => event.preventDefault()}
+                onMouseEnter={() => setActiveIndex(index)}
+                onClick={() => commit(index)}
+                className={cn(
+                  "flex cursor-pointer items-center justify-between gap-2 rounded-[4px] px-2.5 py-2 text-[14px]",
+                  isActive ? "bg-white/[0.06] text-paper" : "text-mist",
+                  option.disabled && "cursor-not-allowed opacity-40",
+                )}
+              >
+                <span className="min-w-0 truncate">{option.label}</span>
+                {isSelected && (
+                  <IconCheck
+                    width={14}
+                    height={14}
+                    aria-hidden
+                    className="shrink-0 text-acid-lime"
+                  />
+                )}
+              </div>
+            );
+          })}
+          {options.length === 0 && (
+            <p className="px-2.5 py-2 text-caption text-ash">Nenhuma opção</p>
+          )}
+        </div>
+      )}
     </span>
   );
 }
@@ -387,6 +676,11 @@ export function Modal({
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -396,7 +690,7 @@ export function Modal({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.stopPropagation();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (event.key !== "Tab" || !panel) return;
@@ -433,7 +727,7 @@ export function Modal({
       window.clearTimeout(timer);
       previouslyFocused?.focus();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
