@@ -5,6 +5,7 @@ import {
   Button,
   ConfirmDialog,
   EmptyState,
+  ErrorState,
   FormControl,
   IconButton,
   Input,
@@ -41,6 +42,8 @@ interface EntityCrudProps<T extends { id: string }> {
   newLabel: string;
   items: T[];
   ready: boolean;
+  error?: string | null;
+  onRetry?: () => void;
   columns: CrudColumn<T>[];
   fields: CrudField[];
   searchKeys?: Array<keyof T & string>;
@@ -48,9 +51,9 @@ interface EntityCrudProps<T extends { id: string }> {
   emptyTitle: string;
   emptyDescription: string;
   deleteMessage: (item: T) => string;
-  onCreate: (values: Record<string, string>) => void;
-  onUpdate: (id: string, values: Record<string, string>) => void;
-  onDelete: (id: string) => void;
+  onCreate: (values: Record<string, string>) => Promise<void>;
+  onUpdate: (id: string, values: Record<string, string>) => Promise<void>;
+  onDelete: (id: string) => Promise<void>;
   extraRowActions?: (item: T) => ReactNode;
 }
 
@@ -80,6 +83,8 @@ export function EntityCrud<T extends { id: string }>({
   newLabel,
   items,
   ready,
+  error,
+  onRetry,
   columns,
   fields,
   searchKeys,
@@ -97,7 +102,9 @@ export function EntityCrud<T extends { id: string }>({
   const [editing, setEditing] = useState<T | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<FormErrors>({});
+  const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState<T | null>(null);
+  const [deletingNow, setDeletingNow] = useState(false);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -123,7 +130,7 @@ export function EntityCrud<T extends { id: string }>({
     setFormOpen(true);
   }
 
-  function submit() {
+  async function submit() {
     const nextErrors: FormErrors = {};
     for (const field of fields) {
       const value = (values[field.key] ?? "").trim();
@@ -153,9 +160,29 @@ export function EntityCrud<T extends { id: string }>({
       payload[field.key] = (values[field.key] ?? "").trim();
     }
 
-    if (editing) onUpdate(editing.id, payload);
-    else onCreate(payload);
-    setFormOpen(false);
+    setSaving(true);
+    try {
+      if (editing) await onUpdate(editing.id, payload);
+      else await onCreate(payload);
+      setFormOpen(false);
+    } catch {
+      // erro já comunicado pela página via toast; modal permanece aberto
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function confirmDelete() {
+    if (!deleting) return;
+    setDeletingNow(true);
+    try {
+      await onDelete(deleting.id);
+      setDeleting(null);
+    } catch {
+      // erro já comunicado pela página via toast
+    } finally {
+      setDeletingNow(false);
+    }
   }
 
   const hasData = ready && filtered.length > 0;
@@ -185,7 +212,9 @@ export function EntityCrud<T extends { id: string }>({
         {toolbar}
       </div>
 
-      {!ready ? (
+      {error ? (
+        <ErrorState description={error} onRetry={onRetry} />
+      ) : !ready ? (
         <div className="rounded-xl bg-carbon p-4 shadow-card">
           <div className="flex flex-col gap-3">
             {Array.from({ length: 5 }, (_, i) => (
@@ -322,7 +351,7 @@ export function EntityCrud<T extends { id: string }>({
             <Button variant="ghost" onClick={() => setFormOpen(false)}>
               Cancelar
             </Button>
-            <Button variant="primary" onClick={submit}>
+            <Button variant="primary" loading={saving} onClick={submit}>
               {editing ? "Salvar alterações" : "Criar"}
             </Button>
           </>
@@ -379,11 +408,9 @@ export function EntityCrud<T extends { id: string }>({
         open={deleting !== null}
         title="Confirmar exclusão"
         message={deleting ? deleteMessage(deleting) : ""}
+        loading={deletingNow}
         onCancel={() => setDeleting(null)}
-        onConfirm={() => {
-          if (deleting) onDelete(deleting.id);
-          setDeleting(null);
-        }}
+        onConfirm={confirmDelete}
       />
     </div>
   );

@@ -2,21 +2,20 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
-import type { AvailabilityStatus } from "@/lib/kronos/types";
+import { useEffect, useMemo, useState } from "react";
+import type { AvailabilityStatus, DayOfWeek } from "@/lib/kronos/types";
+import {
+  api,
+  useApi,
+  type AvailabilitySlotDTO,
+  type TeacherDTO,
+} from "@/components/kronos/api";
 import {
   AvailabilityGrid,
   AvailabilityLegend,
   STATUS_LABEL,
   STATUS_ORDER,
 } from "@/components/kronos/availability-grid";
-import {
-  actions,
-  useAvailability,
-  useKronosReady,
-  usePeriods,
-  useTeachers,
-} from "@/components/kronos/store";
 import { DAY_ORDER } from "@/components/kronos/scheduler-client";
 import { Button, EmptyState, Skeleton, useToast } from "@/components/kronos/ui";
 import { cn } from "@/components/kronos/utils";
@@ -24,22 +23,49 @@ import { cn } from "@/components/kronos/utils";
 export default function DisponibilidadePage() {
   const params = useParams<{ id: string }>();
   const teacherId = params.id;
-  const ready = useKronosReady();
-  const teachers = useTeachers();
-  const periods = usePeriods();
-  const availability = useAvailability();
+  const teachersQuery = useApi<TeacherDTO[]>("/api/teachers");
+  const slotsQuery = useApi<AvailabilitySlotDTO[]>(
+    teacherId ? `/api/teachers/${teacherId}/availability` : null,
+  );
   const toast = useToast();
 
-  const teacher = teachers.find((t) => t.id === teacherId);
-  const stored = availability[teacherId] ?? {};
-  const lessonsCount = periods[0]?.lessonsCount ?? 6;
+  const teacher = teachersQuery.data?.find((t) => t.id === teacherId);
+  const lessonsCount = 6;
 
-  const [draft, setDraft] = useState<Record<string, AvailabilityStatus>>({});
+  const stored = useMemo(() => {
+    const map: Record<string, AvailabilityStatus> = {};
+    for (const slot of slotsQuery.data ?? []) {
+      map[`${slot.dayOfWeek}-${slot.lessonNumber}`] = slot.status;
+    }
+    return map;
+  }, [slotsQuery.data]);
+
+  const [draft, setDraft] = useState<Record<string, AvailabilityStatus> | null>(null);
   const [brush, setBrush] = useState<AvailabilityStatus>("AVAILABLE");
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (ready) setDraft({ ...stored });
-  }, [ready, teacherId]);
+    if (!slotsQuery.loading) setDraft({ ...stored });
+  }, [slotsQuery.loading, stored]);
+
+  const ready = !teachersQuery.loading && !slotsQuery.loading && draft !== null;
+
+  if (teachersQuery.error || slotsQuery.error) {
+    return (
+      <div className="flex flex-col gap-6 py-6">
+        <Skeleton className="h-5 w-40" />
+        <EmptyState
+          title="Não foi possível carregar a disponibilidade"
+          description={teachersQuery.error ?? slotsQuery.error ?? ""}
+          action={
+            <Link href="/admin/docentes">
+              <Button variant="secondary">Ver docentes</Button>
+            </Link>
+          }
+        />
+      </div>
+    );
+  }
 
   if (!ready) {
     return (
@@ -67,10 +93,12 @@ export default function DisponibilidadePage() {
 
   const totalSlots = DAY_ORDER.length * lessonsCount;
   let availableCount = 0;
-  for (const day of DAY_ORDER) {
-    for (let lesson = 1; lesson <= lessonsCount; lesson += 1) {
-      if ((draft[`${day}-${lesson}`] ?? "UNAVAILABLE") === "AVAILABLE") {
-        availableCount += 1;
+  if (draft) {
+    for (const day of DAY_ORDER) {
+      for (let lesson = 1; lesson <= lessonsCount; lesson += 1) {
+        if ((draft[`${day}-${lesson}`] ?? "UNAVAILABLE") === "AVAILABLE") {
+          availableCount += 1;
+        }
       }
     }
   }
@@ -89,13 +117,32 @@ export default function DisponibilidadePage() {
     setDraft(next);
   }
 
-  function save() {
-    actions.setAvailability(teacherId, draft);
-    toast.push({
-      tone: "success",
-      title: "Disponibilidade salva",
-      description: `${availableCount} de ${totalSlots} horários livres na semana.`,
-    });
+  async function save() {
+    if (!draft) return;
+    setSaving(true);
+    const slots = Object.entries(draft)
+      .filter(([, status]) => status !== "UNAVAILABLE")
+      .map(([key, status]) => {
+        const [day, lesson] = key.split("-").map(Number);
+        return { dayOfWeek: day as DayOfWeek, lessonNumber: lesson, status };
+      });
+    try {
+      await api.put(`/api/teachers/${teacherId}/availability`, { slots });
+      toast.push({
+        tone: "success",
+        title: "Disponibilidade salva",
+        description: `${availableCount} de ${totalSlots} horários livres na semana.`,
+      });
+      slotsQuery.refetch();
+    } catch (err) {
+      toast.push({
+        tone: "error",
+        title: "Não foi possível salvar a grade",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setSaving(false);
+    }
   }
 
   function discard() {
@@ -114,7 +161,7 @@ export default function DisponibilidadePage() {
         <h1 className="mt-2 text-subheading font-medium text-paper">
           Disponibilidade — {teacher.name}
         </h1>
-        <p className="mt-1 text-body-sm text-fog num-tabular">
+        <p className="num-tabular mt-1 text-body-sm text-fog">
           {availableCount} de {totalSlots} horários livres ·{" "}
           {teacher.email ?? "sem e-mail"}
         </p>
@@ -124,7 +171,7 @@ export default function DisponibilidadePage() {
         <div
           role="radiogroup"
           aria-label="Status para pintar na grade"
-          className="flex w-fit gap-1 rounded-lg border border-graphite bg-white/[0.02] p-1"
+          className="flex w-fit max-w-full flex-wrap gap-1 rounded-lg border border-graphite bg-white/[0.02] p-1"
         >
           {STATUS_ORDER.map((status) => (
             <button
@@ -173,7 +220,7 @@ export default function DisponibilidadePage() {
 
       <AvailabilityGrid
         lessonsCount={lessonsCount}
-        value={draft}
+        value={draft ?? {}}
         brush={brush}
         onChange={setDraft}
       />
@@ -195,7 +242,7 @@ export default function DisponibilidadePage() {
             <Button variant="ghost" onClick={discard}>
               Descartar
             </Button>
-            <Button variant="primary" onClick={save}>
+            <Button variant="primary" loading={saving} onClick={save}>
               Salvar grade
             </Button>
           </div>

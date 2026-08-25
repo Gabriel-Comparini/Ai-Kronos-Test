@@ -1,18 +1,19 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { actions, useKronosReady, usePeriods } from "@/components/kronos/store";
-import { Button, PageHeader, Skeleton, useToast } from "@/components/kronos/ui";
+import { api, useApi, type PeriodDTO } from "@/components/kronos/api";
+import { Button, ErrorState, PageHeader, Skeleton, useToast } from "@/components/kronos/ui";
 import { cn } from "@/components/kronos/utils";
 
 export default function PeriodosPage() {
-  const ready = useKronosReady();
-  const periods = usePeriods();
+  const { data, loading, error, refetch } = useApi<PeriodDTO[]>("/api/periods");
   const toast = useToast();
+  const periods = data ?? [];
   const [drafts, setDrafts] = useState<Record<string, { name: string; lessonsCount: string }>>({});
+  const [savingId, setSavingId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!data) return;
     setDrafts((prev) => {
       const next: typeof prev = {};
       for (const period of periods) {
@@ -24,37 +25,60 @@ export default function PeriodosPage() {
       }
       return next;
     });
-  }, [ready, periods]);
+  }, [data, periods]);
 
-  function dirty(periodId: string): boolean {
-    const draft = drafts[periodId];
-    const period = periods.find((p) => p.id === periodId);
-    if (!draft || !period) return false;
+  function dirty(period: PeriodDTO): boolean {
+    const draft = drafts[period.id];
+    if (!draft) return false;
     return (
       draft.name !== period.name ||
       String(period.lessonsCount) !== draft.lessonsCount
     );
   }
 
-  function save(periodId: string) {
-    const draft = drafts[periodId];
+  async function save(period: PeriodDTO) {
+    const draft = drafts[period.id];
     if (!draft) return;
     const lessonsCount = Math.min(12, Math.max(1, Number(draft.lessonsCount)));
     if (!draft.name.trim() || Number.isNaN(lessonsCount)) return;
-    actions.updatePeriod(periodId, { name: draft.name.trim(), lessonsCount });
-    toast.push({
-      tone: "success",
-      title: "Período atualizado",
-      description: `As grades deste período passam a considerar ${lessonsCount} aulas por dia.`,
-    });
+    setSavingId(period.id);
+    try {
+      await api.patch(`/api/periods/${period.id}`, {
+        name: draft.name.trim(),
+        lessonsCount,
+      });
+      toast.push({
+        tone: "success",
+        title: "Período atualizado",
+        description: `As grades deste período passam a considerar ${lessonsCount} aulas por dia.`,
+      });
+      refetch();
+    } catch (err) {
+      toast.push({
+        tone: "error",
+        title: "Não foi possível salvar o período",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setSavingId(null);
+    }
   }
 
-  if (!ready) {
+  if (loading) {
     return (
       <div className="flex flex-col gap-6">
         <Skeleton className="h-9 w-56" />
         <Skeleton className="h-4 w-[420px] max-w-full" />
         <Skeleton className="h-64 w-full" />
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="flex flex-col gap-6">
+        <PageHeader title="Períodos" />
+        <ErrorState description={error} onRetry={refetch} />
       </div>
     );
   }
@@ -94,7 +118,8 @@ export default function PeriodosPage() {
                           ...d,
                           [period.id]: {
                             name: e.target.value,
-                            lessonsCount: d[period.id]?.lessonsCount ?? String(period.lessonsCount),
+                            lessonsCount:
+                              d[period.id]?.lessonsCount ?? String(period.lessonsCount),
                           },
                         }))
                       }
@@ -128,9 +153,10 @@ export default function PeriodosPage() {
                   </div>
                 </div>
                 <Button
-                  variant={dirty(period.id) ? "primary" : "secondary"}
-                  disabled={!dirty(period.id)}
-                  onClick={() => save(period.id)}
+                  variant={dirty(period) ? "primary" : "secondary"}
+                  disabled={!dirty(period)}
+                  loading={savingId === period.id}
+                  onClick={() => save(period)}
                 >
                   Salvar período
                 </Button>

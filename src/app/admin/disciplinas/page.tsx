@@ -1,17 +1,26 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { actions, useCourses, useKronosReady, useSubjects, useTeachers } from "@/components/kronos/store";
+import {
+  api,
+  useApi,
+  type CourseDTO,
+  type SubjectDTO,
+  type TeacherDTO,
+} from "@/components/kronos/api";
 import { EntityCrud, type CrudField } from "@/components/kronos/entity-crud";
 import { Select, useToast } from "@/components/kronos/ui";
 
 export default function DisciplinasPage() {
-  const ready = useKronosReady();
-  const subjects = useSubjects();
-  const courses = useCourses();
-  const teachers = useTeachers();
+  const subjectsQuery = useApi<SubjectDTO[]>("/api/subjects");
+  const coursesQuery = useApi<CourseDTO[]>("/api/courses");
+  const teachersQuery = useApi<TeacherDTO[]>("/api/teachers");
   const toast = useToast();
   const [courseFilter, setCourseFilter] = useState("");
+
+  const subjects = subjectsQuery.data ?? [];
+  const courses = coursesQuery.data ?? [];
+  const teachers = teachersQuery.data ?? [];
 
   const filtered = useMemo(
     () =>
@@ -54,12 +63,26 @@ export default function DisciplinasPage() {
     },
   ];
 
+  function describeError(err: unknown, action: string) {
+    toast.push({
+      tone: "error",
+      title: action,
+      description: err instanceof Error ? err.message : undefined,
+    });
+  }
+
   return (
     <EntityCrud
       title="Disciplinas"
       description="A carga semanal e o docente responsável orientam a geração automática."
       newLabel="Nova disciplina"
-      ready={ready}
+      ready={!subjectsQuery.loading && !coursesQuery.loading && !teachersQuery.loading}
+      error={subjectsQuery.error ?? coursesQuery.error ?? teachersQuery.error}
+      onRetry={() => {
+        subjectsQuery.refetch();
+        coursesQuery.refetch();
+        teachersQuery.refetch();
+      }}
       items={filtered}
       searchKeys={["name", "code"]}
       toolbar={
@@ -106,14 +129,12 @@ export default function DisciplinasPage() {
         },
         {
           header: "Docente",
-          render: (subject) => {
-            const teacher = teachers.find((t) => t.id === subject.teacherId);
-            return teacher ? (
-              <span className="text-mist">{teacher.name}</span>
+          render: (subject) =>
+            subject.teacherName ? (
+              <span className="text-mist">{subject.teacherName}</span>
             ) : (
               <span className="italic text-coral-red/80">Sem docente</span>
-            );
-          },
+            ),
         },
       ]}
       fields={fields}
@@ -128,29 +149,46 @@ export default function DisciplinasPage() {
       deleteMessage={(subject) =>
         `Excluir "${subject.name}"? Ela deixará de participar das próximas gerações de horário.`
       }
-      onCreate={(values) => {
-        if (!values.courseId) return;
-        actions.addSubject({
-          name: values.name ?? "",
-          code: values.code ?? "",
-          courseId: values.courseId,
-          weeklyLessons: Number(values.weeklyLessons ?? 1),
-          teacherId: values.teacherId ? values.teacherId : null,
-        });
-        toast.push({ tone: "success", title: "Disciplina criada" });
+      onCreate={async (values) => {
+        try {
+          await api.post("/api/subjects", {
+            name: values.name,
+            code: values.code,
+            courseId: values.courseId,
+            weeklyLessons: Number(values.weeklyLessons),
+            teacherId: values.teacherId ? values.teacherId : null,
+          });
+          toast.push({ tone: "success", title: "Disciplina criada" });
+          subjectsQuery.refetch();
+        } catch (err) {
+          describeError(err, "Não foi possível criar a disciplina");
+          throw err;
+        }
       }}
-      onUpdate={(id, values) => {
-        actions.updateSubject(id, {
-          name: values.name ?? "",
-          code: values.code ?? "",
-          weeklyLessons: Number(values.weeklyLessons ?? 1),
-          teacherId: values.teacherId ? values.teacherId : null,
-        });
-        toast.push({ tone: "success", title: "Disciplina atualizada" });
+      onUpdate={async (id, values) => {
+        try {
+          await api.patch(`/api/subjects/${id}`, {
+            name: values.name,
+            code: values.code,
+            weeklyLessons: Number(values.weeklyLessons),
+            teacherId: values.teacherId ? values.teacherId : null,
+          });
+          toast.push({ tone: "success", title: "Disciplina atualizada" });
+          subjectsQuery.refetch();
+        } catch (err) {
+          describeError(err, "Não foi possível atualizar");
+          throw err;
+        }
       }}
-      onDelete={(id) => {
-        actions.removeSubject(id);
-        toast.push({ tone: "info", title: "Disciplina excluída" });
+      onDelete={async (id) => {
+        try {
+          await api.del(`/api/subjects/${id}`);
+          toast.push({ tone: "info", title: "Disciplina excluída" });
+          subjectsQuery.refetch();
+        } catch (err) {
+          describeError(err, "Não foi possível excluir");
+          throw err;
+        }
       }}
     />
   );

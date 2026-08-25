@@ -16,7 +16,6 @@ import {
   IconWand,
   IconX,
 } from "./icons";
-import { hydrateStore } from "./store";
 import { ToastProvider } from "./ui";
 import { cn } from "./utils";
 
@@ -155,16 +154,12 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
 
   useEffect(() => {
-    hydrateStore();
-  }, []);
-
-  useEffect(() => {
     setDrawerOpen(false);
   }, [pathname]);
 
   return (
     <ToastProvider>
-      <div className="flex min-h-dvh">
+      <div className="flex min-h-dvh flex-col lg:flex-row">
         <aside className="fixed inset-y-0 left-0 z-40 hidden w-60 flex-col border-r border-graphite bg-carbon lg:flex">
           <Link
             href="/"

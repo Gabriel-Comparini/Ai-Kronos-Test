@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import type {
   ConflictItem,
@@ -11,17 +11,10 @@ import type {
   SlotRef,
 } from "@/lib/kronos/types";
 import {
-  actions,
-  useAvailability,
-  useCourses,
-  useClassGroups,
-  useKronosReady,
-  usePeriods,
-  useSubjects,
-  useSchedules,
-  useTeachers,
-} from "@/components/kronos/store";
-import { toGenerationContext } from "@/components/kronos/seed";
+  api,
+  useApi,
+  type ScheduleDetailDTO,
+} from "@/components/kronos/api";
 import {
   ConflictList,
   SlotConflictFeedback,
@@ -38,6 +31,7 @@ import {
   Badge,
   Button,
   EmptyState,
+  ErrorState,
   FormControl,
   Modal,
   Select,
@@ -163,17 +157,15 @@ function PeriodComposite({
 export default function ScheduleDetailPage() {
   const params = useParams<{ id: string }>();
   const scheduleId = params.id;
-  const ready = useKronosReady();
-  const schedules = useSchedules();
-  const courses = useCourses();
-  const classGroups = useClassGroups();
-  const periods = usePeriods();
-  const subjects = useSubjects();
-  const teachers = useTeachers();
-  const availability = useAvailability();
+  const router = useRouter();
+  const scheduleQuery = useApi<ScheduleDetailDTO>(
+    scheduleId ? `/api/schedules/${scheduleId}` : null,
+  );
+  const ctxQuery = useApi<GenerationContext>("/api/schedules/preview-context");
   const toast = useToast();
 
-  const schedule = schedules.find((s) => s.id === scheduleId);
+  const schedule = scheduleQuery.data;
+  const ctx = ctxQuery.data;
 
   const [scope, setScope] = useState<Scope>("group");
   const [mode, setMode] = useState<Mode>("view");
@@ -184,42 +176,29 @@ export default function ScheduleDetailPage() {
   const [moveEntryId, setMoveEntryId] = useState<string | null>(null);
   const [moveDay, setMoveDay] = useState<DayOfWeek>(1);
   const [moveLesson, setMoveLesson] = useState(1);
+  const [movingNow, setMovingNow] = useState(false);
   const [feedback, setFeedback] = useState<{
     slotLabel: string;
     conflicts: ConflictItem[];
   } | null>(null);
+  const [savingVersion, setSavingVersion] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [pdfScope, setPdfScope] = useState<PdfScope>("full");
   const [pdfTarget, setPdfTarget] = useState("");
   const [exporting, setExporting] = useState(false);
 
-  const ctx = useMemo<GenerationContext>(
-    () =>
-      toGenerationContext({
-        courses,
-        classGroups,
-        periods,
-        subjects,
-        teachers,
-        availability,
-        schedules: [],
-      }),
-    [courses, classGroups, periods, subjects, teachers, availability],
-  );
+  useEffect(() => {
+    if (!schedule) return;
+    setEntries(schedule.entries.map((entry) => ({ ...entry })));
+    setFeedback(null);
+  }, [schedule?.id, schedule?.updatedAt, schedule?.version]);
 
   useEffect(() => {
-    if (!ready) return;
-    setSelectedGroupId((prev) => prev || classGroups[0]?.id || "");
-    setSelectedTeacherId((prev) => prev || teachers[0]?.id || "");
-    setSelectedPeriodId((prev) => prev || periods[0]?.id || "");
-  }, [ready, classGroups, teachers, periods]);
-
-  useEffect(() => {
-    if (schedule) {
-      setEntries(schedule.entries.map((entry) => ({ ...entry })));
-      setFeedback(null);
-    }
-  }, [schedule?.id, schedule?.version]);
+    if (!ctx) return;
+    setSelectedGroupId((prev) => prev || ctx.classGroups[0]?.id || "");
+    setSelectedTeacherId((prev) => prev || ctx.teachers[0]?.id || "");
+    setSelectedPeriodId((prev) => prev || ctx.periods[0]?.id || "");
+  }, [ctx]);
 
   useEffect(() => {
     setFeedback(null);
@@ -238,14 +217,14 @@ export default function ScheduleDetailPage() {
 
   const lessonsCount = useMemo(() => {
     if (scope === "period") {
-      const period = periods.find((p) => p.id === selectedPeriodId);
+      const period = ctx?.periods.find((p) => p.id === selectedPeriodId);
       return Math.max(6, period?.lessonsCount ?? 6);
     }
-    return Math.max(6, ...periods.map((p) => p.lessonsCount));
-  }, [scope, selectedPeriodId, periods]);
+    return Math.max(6, ...(ctx?.periods.map((p) => p.lessonsCount) ?? [6]));
+  }, [scope, selectedPeriodId, ctx]);
 
   const allConflicts = useMemo(
-    () => (entries ? validateSchedule(ctx, entries) : []),
+    () => (ctx && entries ? validateSchedule(ctx, entries) : []),
     [ctx, entries],
   );
 
@@ -256,64 +235,87 @@ export default function ScheduleDetailPage() {
 
   const groupNames = useMemo(() => {
     const map: Record<string, string> = {};
-    for (const g of classGroups) map[g.id] = g.name;
+    for (const g of ctx?.classGroups ?? []) map[g.id] = g.name;
     return map;
-  }, [classGroups]);
+  }, [ctx]);
 
   const movingEntry = entries?.find((e) => e.id === moveEntryId) ?? null;
 
   const movePreview = useMemo(() => {
-    if (!entries || !movingEntry) return null;
+    if (!ctx || !entries || !movingEntry) return null;
     return validateMove(ctx, entries, movingEntry.id, {
       dayOfWeek: moveDay,
       lessonNumber: moveLesson,
     });
   }, [ctx, entries, movingEntry, moveDay, moveLesson]);
 
-  function handleMove(target: SlotRef): { ok: boolean; conflicts: unknown[] } {
-    if (!entries) return { ok: false, conflicts: [] };
-    const result = validateMove(ctx, entries, moveEntryId ?? "", target);
-    if (result.ok) {
+  async function requestMove(
+    entryId: string,
+    target: SlotRef,
+  ): Promise<{ ok: boolean; conflicts: unknown[] }> {
+    if (!ctx || !entries) return { ok: false, conflicts: [] };
+
+    const localVerdict = validateMove(ctx, entries, entryId, target);
+    if (!localVerdict.ok) {
+      setFeedback({
+        slotLabel: describeSlot(target.dayOfWeek, target.lessonNumber),
+        conflicts: localVerdict.conflicts,
+      });
+      return { ok: false, conflicts: localVerdict.conflicts };
+    }
+
+    try {
+      const updated = await api.patch<ScheduleEntryDTO>(
+        `/api/schedules/${scheduleId}/entries/${entryId}`,
+        { dayOfWeek: target.dayOfWeek, lessonNumber: target.lessonNumber },
+      );
       setEntries(
-        entries.map((e) =>
-          e.id === (moveEntryId ?? "")
-            ? { ...e, dayOfWeek: target.dayOfWeek, lessonNumber: target.lessonNumber }
-            : e,
-        ),
+        (prev) =>
+          prev?.map((e) => (e.id === entryId ? { ...updated } : e)) ?? null,
       );
       setFeedback(null);
-    } else {
-      setFeedback({ slotLabel: describeSlot(target.dayOfWeek, target.lessonNumber), conflicts: result.conflicts });
+      return { ok: true, conflicts: [] };
+    } catch (err) {
+      if (err instanceof Error && "conflicts" in err) {
+        const serverConflicts = (err as { conflicts?: ConflictItem[] }).conflicts ?? [];
+        setFeedback({
+          slotLabel: describeSlot(target.dayOfWeek, target.lessonNumber),
+          conflicts: serverConflicts,
+        });
+        return { ok: false, conflicts: serverConflicts };
+      }
+      toast.push({
+        tone: "error",
+        title: "Falha ao mover a aula",
+        description: err instanceof Error ? err.message : undefined,
+      });
+      return { ok: false, conflicts: [] };
     }
-    return result;
   }
 
-  function handleDragMove(entryId: string, target: SlotRef): { ok: boolean; conflicts: unknown[] } {
-    if (!entries) return { ok: false, conflicts: [] };
-    const result = validateMove(ctx, entries, entryId, target);
-    if (result.ok) {
-      setEntries(
-        entries.map((e) =>
-          e.id === entryId
-            ? { ...e, dayOfWeek: target.dayOfWeek, lessonNumber: target.lessonNumber }
-            : e,
-        ),
-      );
-      setFeedback(null);
-    } else {
-      setFeedback({ slotLabel: describeSlot(target.dayOfWeek, target.lessonNumber), conflicts: result.conflicts });
-    }
-    return result;
-  }
-
-  async function saveAdjustments() {
+  async function saveAsNewVersion() {
     if (!schedule || !entries) return;
-    actions.saveScheduleEntries(schedule.id, entries);
-    toast.push({
-      tone: "success",
-      title: `Versão ${schedule.version + 1} salva`,
-      description: "Os ajustes foram registrados como nova versão.",
-    });
+    setSavingVersion(true);
+    try {
+      const created = await api.post<{ id: string; version: number }>(
+        "/api/schedules",
+        { sourceScheduleId: schedule.id },
+      );
+      toast.push({
+        tone: "success",
+        title: `Versão ${created.version} salva`,
+        description: "O horário original permanece intacto.",
+      });
+      router.push(`/admin/horarios/${created.id}`);
+    } catch (err) {
+      toast.push({
+        tone: "error",
+        title: "Não foi possível salvar a nova versão",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setSavingVersion(false);
+    }
   }
 
   async function downloadPdf() {
@@ -323,9 +325,10 @@ export default function ScheduleDetailPage() {
       const res = await fetch("/api/export/pdf", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
         body: JSON.stringify({
           scheduleId: schedule.id,
-          scope: pdfScope === "full" ? "full" : pdfScope,
+          scope: pdfScope,
           targetId: pdfTarget || undefined,
         }),
       });
@@ -362,7 +365,21 @@ export default function ScheduleDetailPage() {
     }
   }
 
-  if (!ready || !entries) {
+  if (scheduleQuery.error || ctxQuery.error) {
+    return (
+      <div className="flex flex-col gap-6">
+        <ErrorState
+          description={scheduleQuery.error ?? ctxQuery.error ?? ""}
+          onRetry={() => {
+            scheduleQuery.refetch();
+            ctxQuery.refetch();
+          }}
+        />
+      </div>
+    );
+  }
+
+  if (scheduleQuery.loading || ctxQuery.loading || !schedule || !ctx || !entries) {
     return (
       <div className="flex flex-col gap-6">
         <Skeleton className="h-5 w-40" />
@@ -398,11 +415,11 @@ export default function ScheduleDetailPage() {
 
   const pdfTargetOptions =
     pdfScope === "course"
-      ? courses.map((c) => ({ value: c.id, label: c.name }))
+      ? ctx.courses.map((c) => ({ value: c.id, label: c.name }))
       : pdfScope === "period"
-        ? periods.map((p) => ({ value: p.id, label: p.name }))
+        ? ctx.periods.map((p) => ({ value: p.id, label: `Período ${p.number}` }))
         : pdfScope === "teacher"
-          ? teachers.map((t) => ({ value: t.id, label: t.name }))
+          ? ctx.teachers.map((t) => ({ value: t.id, label: t.name }))
           : [];
 
   return (
@@ -433,23 +450,35 @@ export default function ScheduleDetailPage() {
               <IconDownload />
               Exportar PDF
             </Button>
-            <Button variant="primary" onClick={saveAdjustments} disabled={!dirty}>
+            <Button
+              variant="primary"
+              onClick={saveAsNewVersion}
+              disabled={!dirty}
+              loading={savingVersion}
+            >
               <IconSave />
-              Salvar ajustes
+              Salvar como nova versão
             </Button>
           </div>
         </div>
       </div>
 
       {dirty && (
-        <p className="rounded-lg bg-acid-lime/[0.06] px-3.5 py-2.5 text-caption text-mist" role="status">
+        <p
+          className="rounded-lg bg-acid-lime/[0.06] px-3.5 py-2.5 text-caption text-mist"
+          role="status"
+        >
           Há ajustes não salvos nesta sessão. Salvar cria a versão{" "}
-          {schedule.version + 1}.
+          {schedule.version + 1} sem alterar esta.
         </p>
       )}
 
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div role="tablist" aria-label="Escopo de visualização" className="flex w-fit gap-1 rounded-lg border border-graphite bg-white/[0.02] p-1">
+        <div
+          role="tablist"
+          aria-label="Escopo de visualização"
+          className="flex w-fit gap-1 rounded-lg border border-graphite bg-white/[0.02] p-1"
+        >
           {scopeTabs.map((tab) => (
             <button
               key={tab.key}
@@ -480,7 +509,7 @@ export default function ScheduleDetailPage() {
               onChange={(e) => setSelectedGroupId(e.target.value)}
               className="w-full sm:w-60"
             >
-              {classGroups.map((g) => (
+              {ctx.classGroups.map((g) => (
                 <option key={g.id} value={g.id}>
                   {g.name}
                 </option>
@@ -494,7 +523,7 @@ export default function ScheduleDetailPage() {
               onChange={(e) => setSelectedTeacherId(e.target.value)}
               className="w-full sm:w-60"
             >
-              {teachers.map((t) => (
+              {ctx.teachers.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.name}
                 </option>
@@ -508,16 +537,20 @@ export default function ScheduleDetailPage() {
               onChange={(e) => setSelectedPeriodId(e.target.value)}
               className="w-full sm:w-60"
             >
-              {periods.map((p) => (
+              {ctx.periods.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name}
+                  Período {p.number}
                 </option>
               ))}
             </Select>
           )}
 
           {scope === "group" && (
-            <div role="radiogroup" aria-label="Modo da grade" className="flex gap-1 rounded-lg border border-graphite bg-white/[0.02] p-1">
+            <div
+              role="radiogroup"
+              aria-label="Modo da grade"
+              className="flex gap-1 rounded-lg border border-graphite bg-white/[0.02] p-1"
+            >
               {(["view", "adjust"] as Mode[]).map((m) => (
                 <button
                   key={m}
@@ -543,7 +576,7 @@ export default function ScheduleDetailPage() {
       {mode === "adjust" && (
         <p className="text-caption text-ash">
           Arraste uma aula para outra célula vazia ou clique nela para escolher o
-          destino. Todo movimento é validado antes de ser aplicado.
+          destino. Todo movimento é validado pelo servidor antes de ser aplicado.
         </p>
       )}
 
@@ -555,7 +588,7 @@ export default function ScheduleDetailPage() {
             scope === "group"
               ? `Grade semanal da turma ${groupNames[selectedGroupId] ?? ""}`
               : `Grade semanal do docente ${
-                  teachers.find((t) => t.id === selectedTeacherId)?.name ?? ""
+                  ctx.teachers.find((t) => t.id === selectedTeacherId)?.name ?? ""
                 }`
           }
           lessonsCount={lessonsCount}
@@ -564,7 +597,10 @@ export default function ScheduleDetailPage() {
           conflictEntryIds={flagged}
           secondaryMode={scope === "teacher" ? "group" : "teacher"}
           groupNames={groupNames}
-          onMove={handleDragMove}
+          onMove={(entryId, target) => {
+            void requestMove(entryId, target);
+            return { ok: true, conflicts: [] };
+          }}
           onRequestMoveDialog={(entryId) => {
             const entry = entries.find((e) => e.id === entryId);
             if (!entry) return;
@@ -609,10 +645,15 @@ export default function ScheduleDetailPage() {
             <Button
               variant="primary"
               disabled={!movePreview?.ok}
-              onClick={() => {
-                if (movingEntry) {
-                  handleMove({ dayOfWeek: moveDay, lessonNumber: moveLesson });
-                }
+              loading={movingNow}
+              onClick={async () => {
+                if (!movingEntry) return;
+                setMovingNow(true);
+                await requestMove(movingEntry.id, {
+                  dayOfWeek: moveDay,
+                  lessonNumber: moveLesson,
+                });
+                setMovingNow(false);
                 setMoveEntryId(null);
               }}
             >

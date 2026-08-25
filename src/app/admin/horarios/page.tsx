@@ -2,18 +2,18 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import type { ScheduleRecord } from "@/components/kronos/seed";
 import {
-  actions,
-  useKronosReady,
-  useSchedules,
-} from "@/components/kronos/store";
+  api,
+  useApi,
+  type ScheduleSummaryDTO,
+} from "@/components/kronos/api";
 import { IconArchive, IconChevronRight, IconTrash, IconWand } from "@/components/kronos/icons";
 import {
   Badge,
   Button,
   ConfirmDialog,
   EmptyState,
+  ErrorState,
   IconButton,
   PageHeader,
   Skeleton,
@@ -21,26 +21,69 @@ import {
 } from "@/components/kronos/ui";
 import { formatDateTime } from "@/components/kronos/utils";
 
-function statusBadge(schedule: ScheduleRecord) {
+function statusBadge(schedule: ScheduleSummaryDTO) {
   if (schedule.status === "ACTIVE") return <Badge tone="green">Ativo</Badge>;
   if (schedule.status === "ARCHIVED") return <Badge tone="neutral">Arquivado</Badge>;
   return <Badge tone="violet">Rascunho</Badge>;
 }
 
 export default function HorariosPage() {
-  const ready = useKronosReady();
-  const schedules = useSchedules();
+  const { data, loading, error, refetch } = useApi<ScheduleSummaryDTO[]>("/api/schedules");
   const toast = useToast();
-  const [deleting, setDeleting] = useState<ScheduleRecord | null>(null);
+  const [deleting, setDeleting] = useState<ScheduleSummaryDTO | null>(null);
+  const [deletingNow, setDeletingNow] = useState(false);
+  const [archivingId, setArchivingId] = useState<string | null>(null);
 
-  if (!ready) {
+  const schedules = data ?? [];
+
+  async function toggleArchive(schedule: ScheduleSummaryDTO) {
+    const next = schedule.status === "ARCHIVED" ? "DRAFT" : "ARCHIVED";
+    setArchivingId(schedule.id);
+    try {
+      await api.patch(`/api/schedules/${schedule.id}`, { status: next });
+      toast.push({
+        tone: "success",
+        title: next === "ARCHIVED" ? "Horário arquivado" : "Horário reativado",
+      });
+      refetch();
+    } catch (err) {
+      toast.push({
+        tone: "error",
+        title: "Não foi possível alterar o status",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setArchivingId(null);
+    }
+  }
+
+  async function confirmDelete() {
+    if (!deleting) return;
+    setDeletingNow(true);
+    try {
+      await api.del(`/api/schedules/${deleting.id}`);
+      toast.push({ tone: "info", title: "Horário excluído" });
+      setDeleting(null);
+      refetch();
+    } catch (err) {
+      toast.push({
+        tone: "error",
+        title: "Não foi possível excluir",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setDeletingNow(false);
+    }
+  }
+
+  if (error) {
     return (
-      <div className="flex flex-col gap-6">
-        <Skeleton className="h-9 w-56" />
-        <Skeleton className="h-4 w-[380px] max-w-full" />
-        {Array.from({ length: 3 }, (_, i) => (
-          <Skeleton key={i} className="h-16 w-full" />
-        ))}
+      <div className="flex flex-col gap-8">
+        <PageHeader
+          title="Horários salvos"
+          description="Cada salvamento cria uma nova versão — nada é sobrescrito silenciosamente."
+        />
+        <ErrorState description={error} onRetry={refetch} />
       </div>
     );
   }
@@ -60,12 +103,18 @@ export default function HorariosPage() {
         }
       />
 
-      {schedules.length === 0 ? (
+      {loading ? (
+        <div className="flex flex-col gap-3">
+          {Array.from({ length: 3 }, (_, i) => (
+            <Skeleton key={i} className="h-16 w-full" />
+          ))}
+        </div>
+      ) : schedules.length === 0 ? (
         <div className="rounded-xl bg-carbon shadow-card">
           <EmptyState
             icon={<IconWand />}
             title="Nenhum horário salvo"
-            description="Gere o primeiro horário da escola ou aguarde: aqui aparecerão todas as versões salvas."
+            description="Gere o primeiro horário da escola: aqui aparecerão todas as versões salvas."
             action={
               <Link href="/admin/gerar">
                 <Button variant="primary">
@@ -95,21 +144,15 @@ export default function HorariosPage() {
                     {statusBadge(schedule)}
                   </span>
                   <span className="num-tabular mt-0.5 block text-caption text-fog">
-                    v{schedule.version} · {schedule.entries.length} alocações ·
+                    v{schedule.version} · {schedule.entriesCount} alocações ·
                     atualizado em {formatDateTime(schedule.updatedAt)}
                   </span>
                 </Link>
                 <div className="flex shrink-0 items-center gap-0.5">
                   <IconButton
-                    label={
-                      schedule.status === "ARCHIVED" ? "Reativar" : "Arquivar"
-                    }
-                    onClick={() =>
-                      actions.setScheduleStatus(
-                        schedule.id,
-                        schedule.status === "ARCHIVED" ? "DRAFT" : "ARCHIVED",
-                      )
-                    }
+                    label={schedule.status === "ARCHIVED" ? "Reativar" : "Arquivar"}
+                    onClick={() => toggleArchive(schedule)}
+                    disabled={archivingId === schedule.id}
                   >
                     <IconArchive />
                   </IconButton>
@@ -140,17 +183,12 @@ export default function HorariosPage() {
         title="Excluir horário"
         message={
           deleting
-            ? `Excluir "${deleting.name}" (v${deleting.version}) e todas as suas ${deleting.entries.length} alocações? Esta ação não pode ser desfeita.`
+            ? `Excluir "${deleting.name}" (v${deleting.version}) e todas as suas ${deleting.entriesCount} alocações? Esta ação não pode ser desfeita.`
             : ""
         }
+        loading={deletingNow}
         onCancel={() => setDeleting(null)}
-        onConfirm={() => {
-          if (deleting) {
-            actions.removeSchedule(deleting.id);
-            toast.push({ tone: "info", title: "Horário excluído" });
-          }
-          setDeleting(null);
-        }}
+        onConfirm={confirmDelete}
       />
     </div>
   );

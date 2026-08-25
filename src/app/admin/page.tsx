@@ -3,58 +3,92 @@
 import Link from "next/link";
 import { useMemo } from "react";
 import {
+  useApi,
+  type ClassGroupDTO,
+  type CourseDTO,
+  type PeriodDTO,
+  type ScheduleSummaryDTO,
+  type SubjectDTO,
+  type TeacherDTO,
+} from "@/components/kronos/api";
+import {
   IconChevronRight,
   IconCheck,
   IconClock,
   IconWand,
 } from "@/components/kronos/icons";
-import {
-  useAvailability,
-  useCourses,
-  useClassGroups,
-  useKronosReady,
-  usePeriods,
-  useSchedules,
-  useSubjects,
-  useTeachers,
-} from "@/components/kronos/store";
 import { Badge, Button, PageHeader, Skeleton } from "@/components/kronos/ui";
 import { cn, formatDateTime } from "@/components/kronos/utils";
 
-const STATUS_TONE = {
-  DRAFT: "neutral",
-  ACTIVE: "green",
-  ARCHIVED: "neutral",
-} as const;
-
 export default function DashboardPage() {
-  const ready = useKronosReady();
-  const courses = useCourses();
-  const classGroups = useClassGroups();
-  const subjects = useSubjects();
-  const teachers = useTeachers();
-  const periods = usePeriods();
-  const availability = useAvailability();
-  const schedules = useSchedules();
+  const coursesQuery = useApi<CourseDTO[]>("/api/courses");
+  const groupsQuery = useApi<ClassGroupDTO[]>("/api/class-groups");
+  const subjectsQuery = useApi<SubjectDTO[]>("/api/subjects");
+  const teachersQuery = useApi<TeacherDTO[]>("/api/teachers");
+  const periodsQuery = useApi<PeriodDTO[]>("/api/periods");
+  const schedulesQuery = useApi<ScheduleSummaryDTO[]>("/api/schedules");
+
+  const loading =
+    coursesQuery.loading ||
+    groupsQuery.loading ||
+    subjectsQuery.loading ||
+    teachersQuery.loading ||
+    periodsQuery.loading ||
+    schedulesQuery.loading;
+
+  const error =
+    coursesQuery.error ??
+    groupsQuery.error ??
+    subjectsQuery.error ??
+    teachersQuery.error ??
+    periodsQuery.error ??
+    schedulesQuery.error;
+
+  function refetchAll() {
+    coursesQuery.refetch();
+    groupsQuery.refetch();
+    subjectsQuery.refetch();
+    teachersQuery.refetch();
+    periodsQuery.refetch();
+    schedulesQuery.refetch();
+  }
+
+  const courses = coursesQuery.data ?? [];
+  const classGroups = groupsQuery.data ?? [];
+  const subjects = subjectsQuery.data ?? [];
+  const teachers = teachersQuery.data ?? [];
+  const periods = periodsQuery.data ?? [];
+  const schedules = schedulesQuery.data ?? [];
 
   const stats = useMemo(() => {
     const subjectsWithoutTeacher = subjects.filter((s) => !s.teacherId).length;
-    const teachersWithAvailability = teachers.filter((teacher) => {
-      const slots = availability[teacher.id];
-      return slots ? Object.values(slots).some((v) => v === "AVAILABLE") : false;
-    }).length;
+    const teachersWithAvailability = teachers.filter(
+      (t) => t.availabilityCount > 0,
+    ).length;
     const totalLessons = subjects.reduce((acc, s) => acc + s.weeklyLessons, 0);
     return { subjectsWithoutTeacher, teachersWithAvailability, totalLessons };
-  }, [subjects, teachers, availability]);
+  }, [subjects, teachers]);
 
-  if (!ready) {
+  if (error) {
+    return (
+      <div className="flex flex-col gap-6">
+        <Skeleton className="h-9 w-64" />
+        <PageHeader title="Visão geral" />
+        <div className="rounded-xl bg-coral-red/[0.07] p-6 shadow-card text-body-sm text-mist">
+          {error}
+        </div>
+      </div>
+    );
+  }
+
+  if (loading) {
     return (
       <div className="flex flex-col gap-6">
         <Skeleton className="h-9 w-64" />
         <Skeleton className="h-4 w-96 max-w-full" />
         <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
           <Skeleton className="h-[380px] w-full" />
-        <div className="flex min-w-0 flex-col gap-6">
+          <div className="flex flex-col gap-6">
             <Skeleton className="h-48 w-full" />
             <Skeleton className="h-40 w-full" />
           </div>
@@ -93,9 +127,9 @@ export default function DashboardPage() {
     },
     {
       title: "Gerar horário",
-      meta: `${periods.length} períodos · ${periods[0]?.lessonsCount ?? 6} aulas por dia · ${stats.totalLessons} aulas/semana por turma`,
+      meta: `${periods.length} períodos · ${periods[0]?.lessonsCount ?? 6} aulas por dia · ${stats.totalLessons} aulas/semana por curso`,
       hint: "Validação automática antes de gerar",
-      done: false,
+      done: schedules.length > 0,
       href: "/admin/gerar",
     },
     {
@@ -104,16 +138,19 @@ export default function DashboardPage() {
         schedules.length > 0
           ? `Último: ${schedules[0]?.name}`
           : "Nenhum horário salvo ainda",
-      hint: "Arraste aulas na grade com validação em tempo real",
+      hint: "Arraste aulas na grade com validação do servidor",
       done: schedules.length > 0,
-      href: schedules.length > 0 ? `/admin/horarios/${schedules[0]?.id ?? ""}` : "/admin/horarios",
+      href:
+        schedules.length > 0
+          ? `/admin/horarios/${schedules[0]?.id ?? ""}`
+          : "/admin/horarios",
     },
     {
       title: "Exportar PDF",
       meta: "Escopos completo, curso, período e docente",
       hint: "Documento pronto para impressão A4 paisagem",
       done: false,
-      href: "/admin/horarios",
+      href: schedules.length > 0 ? `/admin/horarios/${schedules[0]?.id ?? ""}` : "/admin/horarios",
     },
   ];
 
@@ -175,7 +212,7 @@ export default function DashboardPage() {
           </ol>
         </section>
 
-        <div className="flex flex-col gap-6">
+        <div className="flex min-w-0 flex-col gap-6">
           <section
             aria-label="Horários salvos"
             className="rounded-xl bg-carbon p-5 shadow-card"
@@ -200,7 +237,15 @@ export default function DashboardPage() {
                         <span className="truncate text-[13px] text-mist">
                           {schedule.name}
                         </span>
-                        <Badge tone={STATUS_TONE[schedule.status]}>
+                        <Badge
+                          tone={
+                            schedule.status === "ACTIVE"
+                              ? "green"
+                              : schedule.status === "DRAFT"
+                                ? "violet"
+                                : "neutral"
+                          }
+                        >
                           {schedule.status === "DRAFT"
                             ? "Rascunho"
                             : schedule.status === "ACTIVE"

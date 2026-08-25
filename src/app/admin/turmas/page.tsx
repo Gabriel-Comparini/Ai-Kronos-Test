@@ -1,24 +1,28 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { actions, useCourses, useClassGroups, useKronosReady } from "@/components/kronos/store";
+import {
+  api,
+  useApi,
+  type ClassGroupDTO,
+  type CourseDTO,
+} from "@/components/kronos/api";
 import { EntityCrud, type CrudField } from "@/components/kronos/entity-crud";
-import { Select } from "@/components/kronos/ui";
-import { useToast } from "@/components/kronos/ui";
+import { Select, useToast } from "@/components/kronos/ui";
 
 export default function TurmasPage() {
-  const ready = useKronosReady();
-  const courses = useCourses();
-  const classGroups = useClassGroups();
+  const groupsQuery = useApi<ClassGroupDTO[]>("/api/class-groups");
+  const coursesQuery = useApi<CourseDTO[]>("/api/courses");
   const toast = useToast();
   const [courseFilter, setCourseFilter] = useState("");
 
+  const groups = groupsQuery.data ?? [];
+  const courses = coursesQuery.data ?? [];
+
   const filtered = useMemo(
     () =>
-      courseFilter
-        ? classGroups.filter((g) => g.courseId === courseFilter)
-        : classGroups,
-    [classGroups, courseFilter],
+      courseFilter ? groups.filter((g) => g.courseId === courseFilter) : groups,
+    [groups, courseFilter],
   );
 
   const fields: CrudField[] = [
@@ -36,12 +40,25 @@ export default function TurmasPage() {
     },
   ];
 
+  function describeError(err: unknown, action: string) {
+    toast.push({
+      tone: "error",
+      title: action,
+      description: err instanceof Error ? err.message : undefined,
+    });
+  }
+
   return (
     <EntityCrud
       title="Turmas"
       description="As turmas recebem as alocações de aula na grade semanal."
       newLabel="Nova turma"
-      ready={ready}
+      ready={!groupsQuery.loading && !coursesQuery.loading}
+      error={groupsQuery.error ?? coursesQuery.error}
+      onRetry={() => {
+        groupsQuery.refetch();
+        coursesQuery.refetch();
+      }}
       items={filtered}
       searchKeys={["name"]}
       toolbar={
@@ -64,15 +81,18 @@ export default function TurmasPage() {
           header: "Turma",
           primary: true,
           render: (group) => (
-            <span className="font-medium text-paper">{group.name}</span>
+            <span className="block">
+              <span className="font-medium text-paper">{group.name}</span>
+              <span className="num-tabular mt-0.5 block text-caption text-fog">
+                {group.entriesCount} alocação(ões) em grades salvas
+              </span>
+            </span>
           ),
         },
         {
           header: "Curso",
           render: (group) => (
-            <span className="text-mist">
-              {courses.find((c) => c.id === group.courseId)?.name ?? "—"}
-            </span>
+            <span className="text-mist">{group.course?.name ?? "—"}</span>
           ),
         },
       ]}
@@ -86,20 +106,37 @@ export default function TurmasPage() {
           : "Crie turmas para distribuir as aulas na grade semanal."
       }
       deleteMessage={(group) =>
-        `Excluir a turma "${group.name}"? As alocações existentes dela nas grades salvas permanecerão até serem regeradas.`
+        `Excluir a turma "${group.name}"? As alocações dela em horários salvos serão removidas em cascata pelo banco.`
       }
-      onCreate={(values) => {
-        if (!values.courseId) return;
-        actions.addClassGroup({ name: values.name ?? "", courseId: values.courseId });
-        toast.push({ tone: "success", title: "Turma criada" });
+      onCreate={async (values) => {
+        try {
+          await api.post("/api/class-groups", { name: values.name, courseId: values.courseId });
+          toast.push({ tone: "success", title: "Turma criada" });
+          groupsQuery.refetch();
+        } catch (err) {
+          describeError(err, "Não foi possível criar a turma");
+          throw err;
+        }
       }}
-      onUpdate={(id, values) => {
-        actions.updateClassGroup(id, { name: values.name ?? "", courseId: values.courseId ?? "" });
-        toast.push({ tone: "success", title: "Turma atualizada" });
+      onUpdate={async (id, values) => {
+        try {
+          await api.patch(`/api/class-groups/${id}`, { name: values.name, courseId: values.courseId });
+          toast.push({ tone: "success", title: "Turma atualizada" });
+          groupsQuery.refetch();
+        } catch (err) {
+          describeError(err, "Não foi possível atualizar");
+          throw err;
+        }
       }}
-      onDelete={(id) => {
-        actions.removeClassGroup(id);
-        toast.push({ tone: "info", title: "Turma excluída" });
+      onDelete={async (id) => {
+        try {
+          await api.del(`/api/class-groups/${id}`);
+          toast.push({ tone: "info", title: "Turma excluída" });
+          groupsQuery.refetch();
+        } catch (err) {
+          describeError(err, "Não foi possível excluir");
+          throw err;
+        }
       }}
     />
   );

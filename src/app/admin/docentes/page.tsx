@@ -1,32 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import { actions, useAvailability, useKronosReady, usePeriods, useSubjects, useTeachers } from "@/components/kronos/store";
+import { api, useApi, type TeacherDTO } from "@/components/kronos/api";
 import { EntityCrud } from "@/components/kronos/entity-crud";
 import { IconCalendar } from "@/components/kronos/icons";
 import { useToast } from "@/components/kronos/ui";
-import { DAY_ORDER } from "@/components/kronos/scheduler-client";
 
 export default function DocentesPage() {
-  const ready = useKronosReady();
-  const teachers = useTeachers();
-  const subjects = useSubjects();
-  const periods = usePeriods();
-  const availability = useAvailability();
+  const { data, loading, error, refetch } = useApi<TeacherDTO[]>("/api/teachers");
   const toast = useToast();
+  const teachers = data ?? [];
 
-  const lessonsCount = periods[0]?.lessonsCount ?? 6;
-
-  function availabilitySummary(teacherId: string): string {
-    const slots = availability[teacherId];
-    if (!slots) return "Sem grade";
-    let available = 0;
-    for (const day of DAY_ORDER) {
-      for (let lesson = 1; lesson <= lessonsCount; lesson += 1) {
-        if (slots[`${day}-${lesson}`] === "AVAILABLE") available += 1;
-      }
-    }
-    return `${available} de ${DAY_ORDER.length * lessonsCount} horários livres`;
+  function describeError(err: unknown, action: string) {
+    toast.push({
+      tone: "error",
+      title: action,
+      description: err instanceof Error ? err.message : undefined,
+    });
   }
 
   return (
@@ -34,7 +24,9 @@ export default function DocentesPage() {
       title="Docentes"
       description="Cada docente tem uma grade de disponibilidade usada como restrição rígida na geração."
       newLabel="Novo docente"
-      ready={ready}
+      ready={!loading}
+      error={error}
+      onRetry={refetch}
       items={teachers}
       searchKeys={["name"]}
       columns={[
@@ -54,28 +46,26 @@ export default function DocentesPage() {
         },
         {
           header: "Disciplinas",
-          render: (teacher) => {
-            const taught = subjects.filter((s) => s.teacherId === teacher.id);
-            return taught.length > 0 ? (
-              <span className="text-mist">
-                {taught
-                  .map((s) => s.code)
-                  .slice(0, 3)
-                  .join(", ")}
-                {taught.length > 3 && ` +${taught.length - 3}`}
-              </span>
+          render: (teacher) =>
+            teacher.subjectsCount > 0 ? (
+              <span className="num-tabular text-mist">{teacher.subjectsCount}</span>
             ) : (
               <span className="italic text-ash">—</span>
-            );
-          },
+            ),
         },
         {
           header: "Disponibilidade",
-          render: (teacher) => (
-            <span className="num-tabular text-mist">
-              {availabilitySummary(teacher.id)}
-            </span>
-          ),
+          render: (teacher) =>
+            teacher.availabilityCount > 0 ? (
+              <Link
+                href={`/admin/docentes/${teacher.id}/disponibilidade`}
+                className="num-tabular text-mist underline decoration-graphite underline-offset-4 transition-colors hover:text-paper focus-visible:outline-none"
+              >
+                {teacher.availabilityCount} horários registrados
+              </Link>
+            ) : (
+              <span className="italic text-coral-red/80">Grade vazia</span>
+            ),
         },
       ]}
       fields={[
@@ -97,23 +87,41 @@ export default function DocentesPage() {
           <IconCalendar />
         </Link>
       )}
-      onCreate={(values) => {
-        actions.addTeacher({
-          name: values.name ?? "",
-          email: values.email ? values.email : null,
-        });
-        toast.push({ tone: "success", title: "Docente criado", description: "Registre a disponibilidade dele na grade semanal." });
+      onCreate={async (values) => {
+        try {
+          await api.post("/api/teachers", {
+            name: values.name,
+            email: values.email ? values.email : null,
+          });
+          toast.push({ tone: "success", title: "Docente criado", description: "Registre a disponibilidade dele na grade semanal." });
+          refetch();
+        } catch (err) {
+          describeError(err, "Não foi possível criar o docente");
+          throw err;
+        }
       }}
-      onUpdate={(id, values) => {
-        actions.updateTeacher(id, {
-          name: values.name ?? "",
-          email: values.email ? values.email : null,
-        });
-        toast.push({ tone: "success", title: "Docente atualizado" });
+      onUpdate={async (id, values) => {
+        try {
+          await api.patch(`/api/teachers/${id}`, {
+            name: values.name,
+            email: values.email ? values.email : null,
+          });
+          toast.push({ tone: "success", title: "Docente atualizado" });
+          refetch();
+        } catch (err) {
+          describeError(err, "Não foi possível atualizar");
+          throw err;
+        }
       }}
-      onDelete={(id) => {
-        actions.removeTeacher(id);
-        toast.push({ tone: "info", title: "Docente excluído", description: "As disciplinas dele ficaram sem responsável." });
+      onDelete={async (id) => {
+        try {
+          await api.del(`/api/teachers/${id}`);
+          toast.push({ tone: "info", title: "Docente excluído", description: "As disciplinas dele ficaram sem responsável." });
+          refetch();
+        } catch (err) {
+          describeError(err, "Não foi possível excluir");
+          throw err;
+        }
       }}
     />
   );

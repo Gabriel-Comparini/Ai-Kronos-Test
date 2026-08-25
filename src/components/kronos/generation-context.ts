@@ -1,11 +1,10 @@
 "use client";
 
 import type { ConflictItem, GenerationContext } from "@/lib/kronos/types";
-import { toGenerationContext, type KronosState } from "./seed";
-import { assignedPeriodIndex } from "./scheduler-client";
 
-export function buildGenerationContext(state: KronosState): GenerationContext {
-  return toGenerationContext(state);
+export function assignedPeriodIndex(groupIndex: number, periodCount: number): number {
+  if (periodCount <= 0) return 0;
+  return groupIndex % periodCount;
 }
 
 export function precheckContext(ctx: GenerationContext): ConflictItem[] {
@@ -22,12 +21,16 @@ export function precheckContext(ctx: GenerationContext): ConflictItem[] {
     }
   }
 
+  const sortedGroups = [...ctx.classGroups].sort((a, b) =>
+    a.name.localeCompare(b.name, "pt-BR"),
+  );
+
   const groupsPerCourse = new Map<string, number>();
   for (const group of ctx.classGroups) {
     groupsPerCourse.set(group.courseId, (groupsPerCourse.get(group.courseId) ?? 0) + 1);
   }
 
-  ctx.classGroups.forEach((group, index) => {
+  sortedGroups.forEach((group, index) => {
     const period = ctx.periods[assignedPeriodIndex(index, ctx.periods.length)];
     const capacity = 6 * (period?.lessonsCount ?? 0);
     const demand = ctx.subjects

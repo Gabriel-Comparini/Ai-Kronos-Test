@@ -1,22 +1,22 @@
 "use client";
 
-import { actions, useCourses, useClassGroups, useKronosReady, useSubjects } from "@/components/kronos/store";
+import { api, useApi, type CourseDTO } from "@/components/kronos/api";
 import { EntityCrud } from "@/components/kronos/entity-crud";
 import { useToast } from "@/components/kronos/ui";
 
 export default function CursosPage() {
-  const ready = useKronosReady();
-  const courses = useCourses();
-  const classGroups = useClassGroups();
-  const subjects = useSubjects();
+  const { data, loading, error, refetch } = useApi<CourseDTO[]>("/api/courses");
   const toast = useToast();
+  const courses = data ?? [];
 
   return (
     <EntityCrud
       title="Cursos"
       description="Cada curso agrupa turmas e disciplinas que compõem a grade."
       newLabel="Novo curso"
-      ready={ready}
+      ready={!loading}
+      error={error}
+      onRetry={refetch}
       items={courses}
       searchKeys={["name", "code"]}
       columns={[
@@ -38,17 +38,13 @@ export default function CursosPage() {
         {
           header: "Turmas",
           render: (course) => (
-            <span className="num-tabular text-mist">
-              {classGroups.filter((g) => g.courseId === course.id).length}
-            </span>
+            <span className="num-tabular text-mist">{course.classGroupsCount}</span>
           ),
         },
         {
           header: "Disciplinas",
           render: (course) => (
-            <span className="num-tabular text-mist">
-              {subjects.filter((s) => s.courseId === course.id).length}
-            </span>
+            <span className="num-tabular text-mist">{course.subjectsCount}</span>
           ),
         },
       ]}
@@ -61,17 +57,47 @@ export default function CursosPage() {
       deleteMessage={(course) =>
         `Excluir "${course.name}" remove também as turmas e disciplinas vinculadas a ele. Esta ação não pode ser desfeita.`
       }
-      onCreate={(values) => {
-        actions.addCourse({ name: values.name ?? "", code: values.code ?? "" });
-        toast.push({ tone: "success", title: "Curso criado" });
+      onCreate={async (values) => {
+        try {
+          await api.post("/api/courses", { name: values.name, code: values.code });
+          toast.push({ tone: "success", title: "Curso criado" });
+          refetch();
+        } catch (err) {
+          toast.push({
+            tone: "error",
+            title: "Não foi possível criar o curso",
+            description: err instanceof Error ? err.message : undefined,
+          });
+          throw err;
+        }
       }}
-      onUpdate={(id, values) => {
-        actions.updateCourse(id, { name: values.name ?? "", code: values.code ?? "" });
-        toast.push({ tone: "success", title: "Curso atualizado" });
+      onUpdate={async (id, values) => {
+        try {
+          await api.patch(`/api/courses/${id}`, { name: values.name, code: values.code });
+          toast.push({ tone: "success", title: "Curso atualizado" });
+          refetch();
+        } catch (err) {
+          toast.push({
+            tone: "error",
+            title: "Não foi possível atualizar",
+            description: err instanceof Error ? err.message : undefined,
+          });
+          throw err;
+        }
       }}
-      onDelete={(id) => {
-        actions.removeCourse(id);
-        toast.push({ tone: "info", title: "Curso excluído", description: "Turmas e disciplinas vinculadas também foram removidas." });
+      onDelete={async (id) => {
+        try {
+          await api.del(`/api/courses/${id}`);
+          toast.push({ tone: "info", title: "Curso excluído", description: "Turmas e disciplinas vinculadas também foram removidas." });
+          refetch();
+        } catch (err) {
+          toast.push({
+            tone: "error",
+            title: "Não foi possível excluir",
+            description: err instanceof Error ? err.message : undefined,
+          });
+          throw err;
+        }
       }}
     />
   );
