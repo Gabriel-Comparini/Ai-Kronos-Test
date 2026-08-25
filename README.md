@@ -121,15 +121,17 @@ Envelope unico de erro: `{ "error": { "code": "VALIDATION_ERROR|CONFLICT|AUTH_ER
 | `GET(?courseId=)/POST /api/subjects`, `PATCH/DELETE /api/subjects/[id]` | CRUD disciplinas |
 | `GET/POST /api/teachers`, `PATCH/DELETE /api/teachers/[id]` | CRUD docentes |
 | `GET/PUT /api/teachers/[id]/availability` | PUT = grade completa (bulk replace) |
-| `POST /api/schedules/generate` | Geracao automatica — 501 ate integracao da engine |
-| `GET/POST /api/schedules`, `GET/PATCH/DELETE /api/schedules/[id]` | Listar/criar/abrir/status/arquivar |
-| `PATCH /api/schedules/[id]/entries/[entryId]` | Move entrada `{dayOfWeek,lessonNumber}`; invalido → 409 + conflitos detalhados |
+| `POST /api/schedules/generate` | Roda a engine real (`src/lib/scheduler`) sobre o contexto do banco; `ok=true` persiste Schedule DRAFT + entries e retorna 201 com `{ok,scheduleId,entries,conflicts,stats}`; `ok=false` retorna 200 com o GenerateResult (conflitos detalhados) SEM persistir nada |
+| `GET/POST /api/schedules`, `GET/PATCH/DELETE /api/schedules/[id]` | Listar/criar/abrir/status/arquivar. POST com `sourceScheduleId` cria nova VERSAO (`version = origem.version + 1`), copia entradas da origem (ou usa `entries` recebidas) e deixa a versao anterior intacta e recuperavel |
+| `GET /api/schedules/preview-context` | Retorna o `GenerationContext` montado do banco (mesmo builder do generate) |
+| `PATCH /api/schedules/[id]/entries/[entryId]` | Move entrada `{dayOfWeek,lessonNumber}`; valida via `validateMove` da engine contra o contexto completo; invalido → 409 + conflitos detalhados |
 
 Notas de comportamento:
 
 - Delecoes com registros vinculados retornam `409 CONFLICT` (nunca destroem dados silenciosamente).
-- `POST /api/schedules` cria um novo horario (nova versao); `version` incrementa a cada salvamento com entradas novas via criacao de novo schedule.
-- O movimento de entradas hoje valida conflitos estruturais (turma/docente duplicados no slot e limite de aulas do periodo); a validacao semantica completa passa a usar `validateMove` da engine na integracao (Onda 3).
+- Versionamento: cada salvamento de nova versao cria um novo registro de Schedule (v+1); versoes anteriores permanecem listaveis e recuperaveis pelos proprios endpoints — nunca ha destruicao silenciosa. (Versionamento completo com diff esta fora do escopo atual.)
+- Escolha de contrato do generate: resultado com `ok=false` NAO e erro de requisicao — a engine completou e aponta conflitos/acoes no tipo `GenerateResult`; por isso retorna 200 com o resultado tipado em vez de envelope de erro, e nao persiste horario parcial.
+- O movimento de entradas passa pela engine (`validateMove`): professor duplicado no slot, turma duplicada, docente sem disponibilidade (ausencia de registro = INDISPONIVEL), limite de aulas do periodo e vinculos disciplina/turma/docente.
 - `POST /api/export/pdf` sera implementada pelo modulo de PDF.
 
 ## Estrutura relevante

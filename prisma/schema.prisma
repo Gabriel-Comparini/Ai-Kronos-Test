@@ -1,0 +1,114 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  username     String   @unique
+  passwordHash String
+  createdAt    DateTime @default(now())
+}
+
+model Course {
+  id          String       @id @default(cuid())
+  name        String
+  code        String       @unique
+  createdAt   DateTime     @default(now())
+  classGroups ClassGroup[]
+  subjects    Subject[]
+}
+
+model ClassGroup {
+  id       String          @id @default(cuid())
+  name     String
+  courseId String
+  course   Course          @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  entries  ScheduleEntry[]
+}
+
+model Period {
+  id           String          @id @default(cuid())
+  number       Int             @unique
+  name         String
+  lessonsCount Int             @default(6)
+  entries      ScheduleEntry[]
+}
+
+model Teacher {
+  id           String                @id @default(cuid())
+  name         String
+  email        String?
+  createdAt    DateTime              @default(now())
+  availability TeacherAvailability[]
+  subjects     Subject[]
+  entries      ScheduleEntry[]
+}
+
+model Subject {
+  id            String          @id @default(cuid())
+  name          String
+  code          String
+  courseId      String
+  course        Course          @relation(fields: [courseId], references: [id])
+  weeklyLessons Int
+  teacherId     String?
+  teacher       Teacher?        @relation(fields: [teacherId], references: [id])
+  entries       ScheduleEntry[]
+
+  @@unique([courseId, code])
+}
+
+model TeacherAvailability {
+  id           String  @id @default(cuid())
+  teacherId    String
+  teacher      Teacher @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  dayOfWeek    Int
+  lessonNumber Int
+  status       String
+  note         String?
+
+  @@unique([teacherId, dayOfWeek, lessonNumber])
+}
+
+model Schedule {
+  id        String          @id @default(cuid())
+  name      String
+  status    String          @default("DRAFT")
+  version   Int             @default(1)
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+  entries   ScheduleEntry[]
+
+  @@index([status])
+}
+
+model ScheduleEntry {
+  id           String     @id @default(cuid())
+  scheduleId   String
+  schedule     Schedule   @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  classGroupId String
+  classGroup   ClassGroup @relation(fields: [classGroupId], references: [id])
+  subjectId    String
+  subject      Subject    @relation(fields: [subjectId], references: [id])
+  teacherId    String
+  teacher      Teacher    @relation(fields: [teacherId], references: [id])
+  periodId     String
+  period       Period     @relation(fields: [periodId], references: [id])
+  dayOfWeek    Int
+  lessonNumber Int
+
+  @@unique([scheduleId, classGroupId, dayOfWeek, lessonNumber])
+  @@index([scheduleId, teacherId, dayOfWeek, lessonNumber])
+}
+
+model SchedulePreference {
+  id      String  @id @default(cuid())
+  type    String
+  payload String
+  enabled Boolean @default(true)
+}
