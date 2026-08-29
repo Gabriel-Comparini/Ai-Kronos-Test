@@ -10,7 +10,8 @@
     "db:migrate": "prisma migrate dev",
     "db:seed": "tsx scripts/seed.ts",
     "db:studio": "prisma studio",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:integration": "vitest run --config tests/vitest.config.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.16.0",

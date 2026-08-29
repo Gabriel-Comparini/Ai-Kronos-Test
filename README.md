@@ -8,7 +8,7 @@ Spec canonica do projeto: [`docs/SPEC-KRONOS.md`](docs/SPEC-KRONOS.md)
 
 - Next.js 15 (App Router, Node runtime nas API routes) + TypeScript strict
 - Tailwind CSS v4
-- Prisma ORM + SQLite (`DATABASE_URL="file:./dev.db"`)
+- Prisma ORM + PostgreSQL (Supabase via pooler)
 - bcryptjs (hash de senha), iron-session (cookie httpOnly `kronos_session`), Zod (validacao)
 - Vitest (testes)
 
@@ -24,13 +24,16 @@ Spec canonica do projeto: [`docs/SPEC-KRONOS.md`](docs/SPEC-KRONOS.md)
 3. **Configurar ambiente** — copie `.env.example` para `.env` e preencha:
 
    ```bash
-   DATABASE_URL="file:./dev.db"
+   DATABASE_URL="postgresql://postgres.<SEU_PROJETO_SUPABASE>:<SUA_SENHA>@aws-0-us-west-2.pooler.supabase.com:6543/postgres?pgbouncer=true"
+   DIRECT_URL="postgresql://postgres.<SEU_PROJETO_SUPABASE>:<SUA_SENHA>@aws-0-us-west-2.pooler.supabase.com:5432/postgres"
    AUTH_USERNAME="seu_usuario_admin"
    AUTH_PASSWORD_HASH=\$2b\$10\$...60.caracteres.escaped...
    SESSION_SECRET="<segredo aleatorio com >= 32 caracteres>"
    NODE_ENV=development
    PORT=3000
    ```
+
+   **Nota sobre o banco (Supabase/PostgreSQL):** as migracoes Prisma rodam via `DIRECT_URL` (session pooler, porta **5432**), enquanto o runtime da aplicacao usa `DATABASE_URL` (transaction pooler / pgbouncer, porta **6543**).
 
    Gere um hash bcrypt da sua senha (a senha nunca fica em texto puro no env):
 
@@ -70,7 +73,7 @@ Spec canonica do projeto: [`docs/SPEC-KRONOS.md`](docs/SPEC-KRONOS.md)
    npm run db:seed
    ```
 
-   O seed limpa e recria os dados de exemplo a cada execucao e NAO cria usuario (o usuario vem do env). Para limpar tudo, basta rodar o seed novamente ou apagar `prisma/dev.db`.
+   O seed limpa e recria os dados de exemplo a cada execucao e NAO cria usuario (o usuario vem do env). Como o banco e Postgres (Supabase, compartilhado/producao), evite limpar manualmente; rode o seed apenas quando for intencional.
 
 6. **Desenvolvimento:**
 
