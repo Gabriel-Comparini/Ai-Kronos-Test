@@ -1,5 +1,9 @@
 import type { NextConfig } from "next";
 
-const nextConfig: NextConfig = {};
+const nextConfig: NextConfig = {
+  outputFileTracingIncludes: {
+    "/api/export/pdf": ["./node_modules/pdfkit/js/standard-fonts/**/*"],
+  },
+};
 
 export default nextConfig;

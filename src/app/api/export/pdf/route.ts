@@ -7,6 +7,7 @@ import { buildPdfDocumentModel } from "../../../../lib/pdf/grid";
 import { buildPdfFilename, generateSchedulePdf, PDF_CONTENT_TYPE } from "../../../../lib/pdf/export-pdf";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 const bodySchema = z.object({
   scheduleId: z.string().min(1, "scheduleId e obrigatorio."),
