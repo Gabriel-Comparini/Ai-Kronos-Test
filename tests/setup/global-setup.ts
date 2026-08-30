@@ -70,6 +70,7 @@ async function waitForServer(url: string, timeoutMs: number): Promise<void> {
 }
 
 let serverProcess: ChildProcess | null = null;
+let escapedServerEnv: Record<string, string> | null = null;
 
 function loadDotEnv(): void {
   try {
@@ -81,6 +82,20 @@ function loadDotEnv(): void {
       let value = match[2]!.trim();
       value = value.replace(/^["']|["']$/g, "").replace(/\\\$/g, "$");
       if (!(key in process.env)) process.env[key] = value;
+    }
+    // Valores cujo `$` precisa ser preservado (bcrypt hash) nao podem ser
+    // expandidos pelo dotenv-expand do Next. Guardamos a forma ESCAPADA
+    // (como esta no arquivo) para repassar ao `next start`, onde a expansao
+    // correta e feita pelo proprio Next. Sem isso, o hash e corrompido e o
+    // login valido falha com 401 (causa da suite toda vermelha).
+    escapedServerEnv = {};
+    for (const line of raw.split(/\r?\n/)) {
+      const match = /^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
+      if (!match) continue;
+      const key = match[1]!;
+      let value = match[2]!.trim();
+      value = value.replace(/^["']|["']$/g, "");
+      escapedServerEnv[key] = value;
     }
   } catch {
     console.warn("[kronos-it] .env local nao encontrado — seguindo sem variaveis extras.");
@@ -118,7 +133,11 @@ export default async function setup({ provide }: GlobalSetupContext): Promise<vo
     {
       cwd: projectRoot,
       stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, NODE_ENV: "production" },
+      env: {
+        ...process.env,
+        ...(escapedServerEnv ?? {}),
+        NODE_ENV: "production",
+      },
     },
   );
 

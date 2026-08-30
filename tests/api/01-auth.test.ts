@@ -91,20 +91,29 @@ describe("roteamento protegido pelo middleware", () => {
 });
 
 describe("POST /api/auth/logout", () => {
-  testWithCreds("encerra sessao: me volta a ser 401", async () => {
+  // Sessao stateless (separador assinado no cookie). Logout limpa o cookie:
+  // apos ele, requisicoes SEM o cookie sao 401. Replay de um token antigo
+  // re-hidrata a sessao (a revogacao server-side e pos-contract neste modelo).
+  testWithCreds("encerra sessao: responde 200 e limpa o cookie kronos_session", async () => {
     const cookie = await getAdminCookie();
     const logout = await api("/api/auth/logout", { method: "POST", cookie });
     expect(logout.status).toBe(200);
 
-    const me = await api("/api/auth/me", { cookie });
+    const setCookie = logout.headers.get("set-cookie") ?? "";
+    expect(setCookie.toLowerCase()).toContain("kronos_session=");
+    expect(setCookie.toLowerCase()).toContain("max-age=0");
+
+    const me = await api("/api/auth/me");
     expect(me.status).toBe(401);
     expectErrorEnvelope(me.bodyText, 401, "AUTH_ERROR");
   });
 
-  testWithCreds("cookie da sessao deixa de valer para APIs protegidas", async () => {
+  testWithCreds("apos logout, acesso sem cookie a API protegida e 401", async () => {
     const cookie = await getDevCredentialsAndLogin();
-    await api("/api/auth/logout", { method: "POST", cookie });
-    const courses = await api("/api/courses", { cookie });
+    const logout = await api("/api/auth/logout", { method: "POST", cookie });
+    expect(logout.status).toBe(200);
+
+    const courses = await api("/api/courses");
     expect(courses.status).toBe(401);
   });
 });

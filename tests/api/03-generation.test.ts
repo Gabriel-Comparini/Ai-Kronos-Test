@@ -39,6 +39,7 @@ interface GenerateResponse {
 interface ConflictItemLike {
   kind: string;
   message: string;
+  entityIds: string[];
 }
 
 let generatedScheduleId = "";
@@ -79,6 +80,32 @@ suiteAuthed("geracao de horarios", () => {
     const saved = detail.json<ScheduleDetail>();
     expect(saved.version).toBe(1);
     expect(saved.entries.length).toBe(42);
+  });
+
+  test("feature periodo: cada turma e alocada INTEGRALMENTE no periodo do seu periodId", async () => {
+    const detail = await apiGet(`/api/schedules/${generatedScheduleId}`);
+    const entries = detail.json<ScheduleDetail>().entries;
+
+    const groups = await apiGet("/api/class-groups");
+    const groupPeriod = new Map(
+      groups
+        .json<Array<{ id: string; periodId: string }>>()
+        .map((group) => [group.id, group.periodId]),
+    );
+    const periods = await apiGet("/api/periods");
+    const lessonsByPeriod = new Map(
+      periods
+        .json<Array<{ id: string; lessonsCount: number }>>()
+        .map((period) => [period.id, period.lessonsCount]),
+    );
+
+    for (const entry of entries) {
+      const expectedPeriod = groupPeriod.get(entry.classGroupId);
+      expect(entry.periodId).toBe(expectedPeriod);
+      const maxLesson = lessonsByPeriod.get(entry.periodId) ?? 6;
+      expect(entry.lessonNumber).toBeGreaterThanOrEqual(1);
+      expect(entry.lessonNumber).toBeLessThanOrEqual(maxLesson);
+    }
   });
 });
 

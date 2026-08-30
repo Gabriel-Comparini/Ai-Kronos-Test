@@ -2,11 +2,6 @@
 
 import type { ConflictItem, GenerationContext } from "@/lib/kronos/types";
 
-export function assignedPeriodIndex(groupIndex: number, periodCount: number): number {
-  if (periodCount <= 0) return 0;
-  return groupIndex % periodCount;
-}
-
 export function precheckContext(ctx: GenerationContext): ConflictItem[] {
   const conflicts: ConflictItem[] = [];
 
@@ -30,12 +25,13 @@ export function precheckContext(ctx: GenerationContext): ConflictItem[] {
     groupsPerCourse.set(group.courseId, (groupsPerCourse.get(group.courseId) ?? 0) + 1);
   }
 
-  sortedGroups.forEach((group, index) => {
-    const period = ctx.periods[assignedPeriodIndex(index, ctx.periods.length)];
+  sortedGroups.forEach((group) => {
+    const period = ctx.periods.find((p) => p.id === group.periodId);
     const capacity = 6 * (period?.lessonsCount ?? 0);
     const demand = ctx.subjects
       .filter((s) => s.courseId === group.courseId && s.teacherId)
       .reduce((acc, s) => acc + s.weeklyLessons, 0);
+    const periodLabel = period ? `do período ${period.number}` : "sem período definido";
 
     if (demand === 0) {
       conflicts.push({
@@ -47,7 +43,7 @@ export function precheckContext(ctx: GenerationContext): ConflictItem[] {
     } else if (demand > capacity) {
       conflicts.push({
         kind: "LOAD_MISMATCH",
-        message: `A turma ${group.name} precisa de ${demand} aulas por semana, mas o período comporta apenas ${capacity}.`,
+        message: `A turma ${group.name} (${periodLabel}) precisa de ${demand} aulas por semana, mas comporta apenas ${capacity}.`,
         entityIds: [group.id],
         suggestion: "Reduza cargas semanais ou aumente as aulas do período.",
       });

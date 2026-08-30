@@ -20,8 +20,8 @@ export const PERIODS = [
   { id: "p-noturno", number: 3, lessonsCount: 6 },
 ];
 
-export const GROUP_1A = { id: "g-inf1a", name: "INF 1A", courseId: COURSE_INF.id };
-export const GROUP_2A = { id: "g-inf2a", name: "INF 2A", courseId: COURSE_INF.id };
+export const GROUP_1A = { id: "g-inf1a", name: "INF 1A", courseId: COURSE_INF.id, periodId: PERIODS[0]!.id };
+export const GROUP_2A = { id: "g-inf2a", name: "INF 2A", courseId: COURSE_INF.id, periodId: PERIODS[1]!.id };
 
 export const TEACHERS = [
   { id: "t-ana", name: "Ana Souza" },

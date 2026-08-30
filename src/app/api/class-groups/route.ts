@@ -14,6 +14,7 @@ export async function GET(request: Request) {
       orderBy: { name: "asc" },
       include: {
         course: { select: { id: true, name: true, code: true } },
+        period: { select: { id: true, number: true, name: true } },
         _count: { select: { entries: true } },
       },
     });
@@ -23,6 +24,8 @@ export async function GET(request: Request) {
         name: group.name,
         courseId: group.courseId,
         course: group.course,
+        periodId: group.periodId,
+        period: group.period,
         entriesCount: group._count.entries,
       })),
     );

@@ -21,6 +21,7 @@ interface ClassGroup {
   id: string;
   name: string;
   courseId: string;
+  periodId: string;
 }
 interface Teacher {
   id: string;
@@ -96,13 +97,26 @@ suiteAuthed("FLUXO COMPLETO login -> configurar -> gerar -> ajustar -> clonar v2
     expect(course.status).toBe(201);
     ids.course = course.json<Course>().id;
 
+    const periods = await apiGet("/api/periods");
+    const periodList = periods.json<Array<{ id: string; number: number }>>();
+    const periodIds = periodList.map((period) => period.id);
+
+    let periodIdx = 0;
     for (const [key, name] of [
       ["groupA", "TURMA FLW A"],
       ["groupB", "TURMA FLW B"],
     ] as const) {
-      const group = await apiPost("/api/class-groups", { name, courseId: ids.course });
+      const periodId = periodIds[periodIdx % periodIds.length]!;
+      periodIdx += 1;
+      const group = await apiPost("/api/class-groups", {
+        name,
+        courseId: ids.course,
+        periodId,
+      });
       expect(group.status).toBe(201);
-      ids[key] = group.json<ClassGroup>().id;
+      const created = group.json<ClassGroup>();
+      expect(created.periodId).toBe(periodId);
+      ids[key] = created.id;
     }
 
     for (const [key, name] of [

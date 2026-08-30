@@ -19,6 +19,8 @@ interface ClassGroup {
   id: string;
   name: string;
   courseId: string;
+  periodId: string;
+  period?: { id: string; number: number; name: string } | null;
 }
 interface Subject {
   id: string;
@@ -127,30 +129,57 @@ suiteAuthed("CRUD basico das entidades", () => {
   });
 
   describe("turmas", () => {
-    test("POST cria turma vinculada ao curso", async () => {
+    test("POST sem periodId (obrigatorio na feature turma->periodo) -> 400 VALIDATION_ERROR", async () => {
+      const result = await apiPost("/api/class-groups", {
+        name: "TURMA SEM PERIODO",
+        courseId: createdIds.courseId,
+      });
+      expect(result.status).toBe(400);
+      const envelope = expectErrorEnvelope(result.bodyText, 400, "VALIDATION_ERROR");
+      expect(envelope.error.details.issues).toBeDefined();
+    });
+
+    test("POST cria turma vinculada ao curso e ao periodo", async () => {
+      const periods = await apiGet("/api/periods");
+      const period = periods.json<Period[]>()[0]!;
+
       const result = await apiPost("/api/class-groups", {
         name: "TURMA QA 1",
         courseId: createdIds.courseId,
+        periodId: period.id,
       });
       expect(result.status).toBe(201);
       const group = result.json<ClassGroup>();
       expect(group.courseId).toBe(createdIds.courseId);
+      expect(group.periodId).toBe(period.id);
       createdIds.groupId = group.id;
 
       const extra = await apiPost("/api/class-groups", {
         name: "TURMA QA 2",
         courseId: createdIds.courseId,
+        periodId: period.id,
       });
       expect(extra.status).toBe(201);
       createdIds.extraGroupId = extra.json<ClassGroup>().id;
     });
 
-    test("GET ?courseId filtra turmas do curso", async () => {
+    test("POST periodId inexistente -> 409 CONFLICT (FK nao resolvida)", async () => {
+      const result = await apiPost("/api/class-groups", {
+        name: "TURMA PERIODO FANTASMA",
+        courseId: createdIds.courseId,
+        periodId: "periodo-inexistente",
+      });
+      expect(result.status).toBe(409);
+      expectErrorEnvelope(result.bodyText, 409, "CONFLICT");
+    });
+
+    test("GET ?courseId filtra turmas do curso e inclui periodo resolvido", async () => {
       const result = await apiGet(`/api/class-groups?courseId=${createdIds.courseId}`);
       expect(result.status).toBe(200);
       const groups = result.json<ClassGroup[]>();
       expect(groups.length).toBe(2);
       expect(groups.every((group) => group.courseId === createdIds.courseId)).toBe(true);
+      expect(groups.every((group) => group.period && group.period.id === group.periodId)).toBe(true);
     });
 
     test("PATCH renomeia turma", async () => {
@@ -323,15 +352,19 @@ suiteAuthed("CRUD basico das entidades", () => {
       expectErrorEnvelope(result.bodyText, 409, "CONFLICT");
     });
 
-    test("DELETE docente com disciplina vinculada -> 409 CONFLICT", async () => {
+    test("DELETE docente desvincula suas disciplinas (teacherId -> null) e responde 200", async () => {
       const relink = await apiPatch(`/api/subjects/${createdIds.extraSubjectId}`, {
         teacherId: createdIds.teacher2Id,
       });
       expect(relink.status).toBe(200);
 
       const result = await apiDelete(`/api/teachers/${createdIds.teacher2Id}`);
-      expect(result.status).toBe(409);
-      expectErrorEnvelope(result.bodyText, 409, "CONFLICT");
+      expect(result.status).toBe(200);
+      expect(result.json<{ deleted: boolean }>().deleted).toBe(true);
+
+      const subject = await apiGet(`/api/subjects/${createdIds.extraSubjectId}`);
+      expect(subject.status).toBe(200);
+      expect(subject.json<{ teacherId: string | null }>().teacherId).toBeNull();
     });
   });
 });

@@ -42,7 +42,7 @@ export interface ScheduleEntryDTO {
 export interface GenerationContext {
   periods: { id: string; number: number; lessonsCount: number }[];
   courses: { id: string; name: string; code: string }[];
-  classGroups: { id: string; name: string; courseId: string }[];
+  classGroups: { id: string; name: string; courseId: string; periodId: string }[];
   subjects: {
     id: string;
     name: string;

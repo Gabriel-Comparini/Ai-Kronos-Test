@@ -49,12 +49,12 @@ async function main() {
   });
   await db.period.create({ data: { number: 3, name: "Noturno", lessonsCount: 6 } });
 
-  console.log("[seed] Criando turmas de exemplo...");
+  console.log("[seed] Criando turmas de exemplo vinculadas a periodo...");
   const group1 = await db.classGroup.create({
-    data: { name: "INF 1A", courseId: course.id },
+    data: { name: "INF 1A", courseId: course.id, periodId: periodMatutino.id },
   });
   const group2 = await db.classGroup.create({
-    data: { name: "INF 2A", courseId: course.id },
+    data: { name: "INF 2A", courseId: course.id, periodId: periodVespertino.id },
   });
 
   console.log("[seed] Criando docentes de exemplo com disponibilidade parcial...");

@@ -46,15 +46,38 @@ describe("generate", () => {
     expect(JSON.stringify(a)).toBe(JSON.stringify(b));
   });
 
-  it("distribui as turmas entre os periodos por round-robin", () => {
+  it("aloca cada turma integralmente no periodo do seu periodId (sem round-robin)", () => {
     const result = generate(baseContext());
     const byGroup = (groupId: string) => result.entries.filter((e) => e.classGroupId === groupId);
 
     for (const entry of byGroup(GROUP_1A.id)) {
-      expect(entry.periodId).toBe(PERIODS[0]!.id);
+      expect(entry.periodId).toBe(GROUP_1A.periodId);
     }
     for (const entry of byGroup(GROUP_2A.id)) {
-      expect(entry.periodId).toBe(PERIODS[1]!.id);
+      expect(entry.periodId).toBe(GROUP_2A.periodId);
+    }
+
+    // Uma turma nunca recebe aulas fora do proprio periodo.
+    const group1Periods = new Set(byGroup(GROUP_1A.id).map((e) => e.periodId));
+    const group2Periods = new Set(byGroup(GROUP_2A.id).map((e) => e.periodId));
+    expect(group1Periods).toEqual(new Set([GROUP_1A.periodId]));
+    expect(group2Periods).toEqual(new Set([GROUP_2A.periodId]));
+  });
+
+  it("respeita o periodId manual independente da ordem dos periodos/turmas", () => {
+    const context = baseContext();
+    context.classGroups = [
+      { ...GROUP_1A, periodId: PERIODS[2]!.id },
+      { ...GROUP_2A, periodId: PERIODS[0]!.id },
+    ];
+
+    const result = generate(context);
+
+    expect(result.ok).toBe(true);
+    expect(validateSchedule(result.entries, context)).toEqual([]);
+    for (const entry of result.entries) {
+      const expected = entry.classGroupId === GROUP_1A.id ? PERIODS[2]!.id : PERIODS[0]!.id;
+      expect(entry.periodId).toBe(expected);
     }
   });
 
@@ -136,18 +159,45 @@ describe("generate", () => {
     expect(validateSchedule(result.entries, context).every((c) => !c.entityIds.includes("s-sem-doc"))).toBe(true);
   });
 
-  it("periodo unico compartilhado pelas duas turmas continua valido", () => {
+  it("duas turmas vinculadas ao mesmo periodo sao alocadas juntas e valido", () => {
     const context = baseContext();
     context.periods = [{ ...PERIODS[0]! }];
+    context.classGroups = [
+      { ...GROUP_1A, periodId: PERIODS[0]!.id },
+      { ...GROUP_2A, periodId: PERIODS[0]!.id },
+    ];
 
     const result = generate(context);
 
     expect(result.ok).toBe(true);
     expect(result.conflicts).toEqual([]);
     expect(validateSchedule(result.entries, context)).toEqual([]);
-    for (const entry of result.entries) {
-      expect(entry.periodId).toBe(PERIODS[0]!.id);
-    }
+    expect(result.entries.every((e) => e.periodId === PERIODS[0]!.id)).toBe(true);
+  });
+
+  it("turma com periodId inexistente vira PERIOD_VIOLATION acionavel (sem crash)", () => {
+    const context = baseContext();
+    context.classGroups = [
+      { ...GROUP_1A },
+      { ...GROUP_2A, periodId: "p-inexistente" },
+    ];
+
+    const result = generate(context);
+
+    expect(result.ok).toBe(false);
+    const violation = result.conflicts.find(
+      (c) => c.kind === "PERIOD_VIOLATION" && c.entityIds.includes(GROUP_2A.id),
+    );
+    expect(violation).toBeDefined();
+    expect(violation!.message).toContain(GROUP_2A.name);
+    expect(violation!.message).toContain("p-inexistente");
+    expect(violation!.suggestion).toBeTruthy();
+    // A turma sem periodo valido nao gera entradas; as demais seguem normalmente.
+    expect(result.entries.some((e) => e.classGroupId === GROUP_2A.id)).toBe(false);
+    const group1Entries = result.entries.filter((e) => e.classGroupId === GROUP_1A.id);
+    expect(group1Entries.length).toBeGreaterThan(0);
+    expect(group1Entries.every((e) => e.periodId === GROUP_1A.periodId)).toBe(true);
+    expect(result.stats.placed).toBeLessThan(result.stats.required);
   });
 });
 

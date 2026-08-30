@@ -29,6 +29,8 @@ model ClassGroup {
   name     String
   courseId String
   course   Course          @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  periodId String
+  period   Period          @relation(fields: [periodId], references: [id])
   entries  ScheduleEntry[]
 }
 
@@ -37,6 +39,7 @@ model Period {
   number       Int             @unique
   name         String
   lessonsCount Int             @default(6)
+  classGroups  ClassGroup[]
   entries      ScheduleEntry[]
 }
 

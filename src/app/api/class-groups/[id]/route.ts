@@ -9,7 +9,13 @@ export const runtime = "nodejs";
 type Params = Promise<{ id: string }>;
 
 async function getGroupOrThrow(id: string) {
-  const group = await db.classGroup.findUnique({ where: { id } });
+  const group = await db.classGroup.findUnique({
+    where: { id },
+    include: {
+      course: { select: { id: true, name: true, code: true } },
+      period: { select: { id: true, number: true, name: true } },
+    },
+  });
   if (!group) throw notFoundError("Turma", id);
   return group;
 }
@@ -34,6 +40,7 @@ export async function PATCH(request: Request, { params }: { params: Params }) {
     const data = {
       ...(body.name !== undefined ? { name: body.name } : {}),
       ...(body.courseId !== undefined ? { courseId: body.courseId } : {}),
+      ...(body.periodId !== undefined ? { periodId: body.periodId } : {}),
     };
     const group = await db.classGroup.update({ where: { id }, data });
     return jsonOk(group);

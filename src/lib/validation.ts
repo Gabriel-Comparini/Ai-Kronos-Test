@@ -41,11 +41,13 @@ export const coursePatchSchema = z.object({
 export const classGroupCreateSchema = z.object({
   name: nonEmptyString(120),
   courseId: nonEmptyString(64),
+  periodId: nonEmptyString(64),
 });
 
 export const classGroupPatchSchema = z.object({
   name: nonEmptyString(120).optional(),
   courseId: nonEmptyString(64).optional(),
+  periodId: nonEmptyString(64).optional(),
 });
 
 export const periodPatchSchema = z.object({

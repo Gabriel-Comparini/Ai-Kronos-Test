@@ -70,7 +70,7 @@ export interface ApiResult<TBody = unknown> {
   status: number;
   headers: Headers;
   bodyText: string;
-  json(): TBody;
+  json<T = TBody>(): T;
 }
 
 export async function api(
@@ -96,7 +96,7 @@ export async function api(
     status: response.status,
     headers: response.headers,
     bodyText,
-    json: () => JSON.parse(bodyText) as never,
+    json: <T = unknown>() => JSON.parse(bodyText) as T,
   };
 }
 

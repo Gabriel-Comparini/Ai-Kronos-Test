@@ -84,7 +84,7 @@ function collectPairs(context: GenerationContext): GroupSubjectPair[] {
 /**
  * Gera um horario completo de forma deterministica (mesmo contexto => mesma grade):
  * - heuristica de grau: disciplinas de maior carga semanal primeiro;
- * - turmas distribuidas entre os periodos por round-robin (ordem estavel);
+ * - cada turma alocada integralmente no periodo do seu periodId (vinculo manual);
  * - candidatos ordenados por espalhamento semanal da disciplina, depois dia e aula;
  * - backtracking cronologico com orcamento de nos e reparo pelo melhor
  *   estado parcial encontrado.
@@ -118,22 +118,32 @@ export function generate(context: GenerationContext): GenerateResult {
     return finish([], conflicts, required, false);
   }
 
-  // Atribuicao de periodo por turma: round-robin sobre periodos ordenados por numero.
-  const periodsSorted = [...context.periods].sort(
-    (a, b) => a.number - b.number || compareStrings(a.id, b.id),
-  );
-  const groupOrder = new Map<string, number>();
+  // Vinculo manual turma->periodo: o periodId vem da propria turma (context.classGroups).
+  // A turma inteira e alocada no periodo escolhido; periodos sem turma ficam vazios.
+  const periodById = new Map(context.periods.map((p) => [p.id, p]));
+  const groupById = new Map(context.classGroups.map((g) => [g.id, g]));
+
+  const demands: Demand[] = [];
+  const invalidPeriodGroups = new Set<string>();
   for (const pair of pairs) {
-    if (!groupOrder.has(pair.classGroupId)) {
-      groupOrder.set(pair.classGroupId, groupOrder.size);
+    const group = groupById.get(pair.classGroupId);
+    const period = group ? periodById.get(group.periodId) : undefined;
+    if (!period) {
+      invalidPeriodGroups.add(pair.classGroupId);
+      continue;
     }
+    demands.push({ ...pair, periodId: period.id, lessonsCount: period.lessonsCount });
   }
 
-  const demands: Demand[] = pairs.map((pair) => {
-    const groupIndex = groupOrder.get(pair.classGroupId)!;
-    const period = periodsSorted[groupIndex % periodsSorted.length]!;
-    return { ...pair, periodId: period.id, lessonsCount: period.lessonsCount };
-  });
+  for (const groupId of invalidPeriodGroups) {
+    const group = groupById.get(groupId)!;
+    conflicts.push({
+      kind: "PERIOD_VIOLATION",
+      message: `A turma "${group.name}" esta vinculada ao periodo "${group.periodId}", que nao existe no cadastro.`,
+      entityIds: [group.id],
+      suggestion: "Vincule a turma a um periodo cadastrado antes de gerar o horario.",
+    });
+  }
 
   // Unidades de aula (uma por licao semanal), demanda por vez (grau desc).
   const unitDemandIndex: number[] = [];

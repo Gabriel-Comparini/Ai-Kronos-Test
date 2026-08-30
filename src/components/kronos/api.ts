@@ -125,6 +125,8 @@ export interface ClassGroupDTO {
   name: string;
   courseId: string;
   course: { id: string; name: string; code: string };
+  periodId: string;
+  period: { id: string; number: number; name: string } | null;
   entriesCount: number;
 }
 

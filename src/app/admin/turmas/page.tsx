@@ -6,6 +6,7 @@ import {
   useApi,
   type ClassGroupDTO,
   type CourseDTO,
+  type PeriodDTO,
 } from "@/components/kronos/api";
 import { EntityCrud, type CrudField } from "@/components/kronos/entity-crud";
 import { Select, useToast } from "@/components/kronos/ui";
@@ -13,11 +14,13 @@ import { Select, useToast } from "@/components/kronos/ui";
 export default function TurmasPage() {
   const groupsQuery = useApi<ClassGroupDTO[]>("/api/class-groups");
   const coursesQuery = useApi<CourseDTO[]>("/api/courses");
+  const periodsQuery = useApi<PeriodDTO[]>("/api/periods");
   const toast = useToast();
   const [courseFilter, setCourseFilter] = useState("");
 
   const groups = groupsQuery.data ?? [];
   const courses = coursesQuery.data ?? [];
+  const periods = periodsQuery.data ?? [];
 
   const filtered = useMemo(
     () =>
@@ -38,6 +41,20 @@ export default function TurmasPage() {
           : [{ value: "", label: "Cadastre um curso primeiro" }]),
       ],
     },
+    {
+      key: "periodId",
+      label: "Período",
+      type: "select",
+      required: true,
+      options: [
+        ...(periods.length > 0
+          ? periods.map((p) => ({
+              value: p.id,
+              label: p.number === undefined || p.number === null ? p.name : `Período ${p.number} — ${p.name}`,
+            }))
+          : [{ value: "", label: "Cadastre um período primeiro" }]),
+      ],
+    },
   ];
 
   function describeError(err: unknown, action: string) {
@@ -53,11 +70,12 @@ export default function TurmasPage() {
       title="Turmas"
       description="As turmas recebem as alocações de aula na grade semanal."
       newLabel="Nova turma"
-      ready={!groupsQuery.loading && !coursesQuery.loading}
-      error={groupsQuery.error ?? coursesQuery.error}
+      ready={!groupsQuery.loading && !coursesQuery.loading && !periodsQuery.loading}
+      error={groupsQuery.error ?? coursesQuery.error ?? periodsQuery.error}
       onRetry={() => {
         groupsQuery.refetch();
         coursesQuery.refetch();
+        periodsQuery.refetch();
       }}
       items={filtered}
       searchKeys={["name"]}
@@ -95,6 +113,16 @@ export default function TurmasPage() {
             <span className="text-mist">{group.course?.name ?? "—"}</span>
           ),
         },
+        {
+          header: "Período",
+          render: (group) => (
+            <span className="text-mist">
+              {group.period
+                ? `Período ${group.period.number} — ${group.period.name}`
+                : "—"}
+            </span>
+          ),
+        },
       ]}
       fields={fields}
       emptyTitle={
@@ -103,14 +131,16 @@ export default function TurmasPage() {
       emptyDescription={
         courses.length === 0
           ? "Cadastre um curso antes de criar turmas."
-          : "Crie turmas para distribuir as aulas na grade semanal."
+          : periods.length === 0
+            ? "Cadastre um período antes de criar turmas."
+            : "Crie turmas para distribuir as aulas na grade semanal."
       }
       deleteMessage={(group) =>
         `Excluir a turma "${group.name}"? As alocações dela em horários salvos serão removidas em cascata pelo banco.`
       }
       onCreate={async (values) => {
         try {
-          await api.post("/api/class-groups", { name: values.name, courseId: values.courseId });
+          await api.post("/api/class-groups", { name: values.name, courseId: values.courseId, periodId: values.periodId });
           toast.push({ tone: "success", title: "Turma criada" });
           groupsQuery.refetch();
         } catch (err) {
@@ -120,7 +150,7 @@ export default function TurmasPage() {
       }}
       onUpdate={async (id, values) => {
         try {
-          await api.patch(`/api/class-groups/${id}`, { name: values.name, courseId: values.courseId });
+          await api.patch(`/api/class-groups/${id}`, { name: values.name, courseId: values.courseId, periodId: values.periodId });
           toast.push({ tone: "success", title: "Turma atualizada" });
           groupsQuery.refetch();
         } catch (err) {
