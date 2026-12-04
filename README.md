@@ -1,8 +1,8 @@
 # KRONOS — Sistema de Horarios ETEC Bento Quirino
 
-Aplicacao web administrativa para cadastrar o modelo academico, configurar disponibilidade docente, gerar horarios automaticamente respeitando restricoes, ajusta-los manualmente com validacao de conflitos e exporta-los em PDF.
+O projeto Kronos (ou Kronos-043) foi desenvolvido por Fabrício de Araujo Krull (RM: 20240194) e Gabriel de Carvalho Comparini (RM: 20240147), do terceiro ano de Análise e Desenvolvimento de Sistemas visando solucionar problemas do colégio técnico ETEC Bento Quirino.
+O problema a ser resolvido foi em relação à organização dos horários de aula, que no momento da decisão do tema do projeto, estavam causando prejuízos tanto aos alunos quanto aos professores. O principal problema relatado eram os horários que exigiam que o professor estivesse em duas classes ao mesmo tempo, em alguns casos, até em duas escolas diferentes, além da divisão de aulas da mesma matéria de forma a exigir que o professor ficasse por várias horas vagas entre uma aula e outra. Dessa forma, o objetivo do projeto é oferecer um sistema que organize os horários de aula de forma flexível tanto aos alunos e professores, sem exigir uma movimentação exagerada ou desnecessária.
 
-Spec canonica do projeto: [`docs/SPEC-KRONOS.md`](docs/SPEC-KRONOS.md)
 
 ## Stack
 
