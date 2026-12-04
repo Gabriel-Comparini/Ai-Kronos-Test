@@ -7,6 +7,7 @@ import { z } from "zod";
 import { buildGenerationContext } from "../context-builder";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 const generateInputSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
