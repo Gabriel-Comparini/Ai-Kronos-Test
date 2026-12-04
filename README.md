@@ -1,154 +1,223 @@
-# KRONOS — Sistema de Horarios ETEC Bento Quirino
+# KRONOS — Sistema de Horários da ETEC Bento Quirino
 
-O projeto Kronos (ou Kronos-043) foi desenvolvido por Fabrício de Araujo Krull (RM: 20240194) e Gabriel de Carvalho Comparini (RM: 20240147), do terceiro ano de Análise e Desenvolvimento de Sistemas visando solucionar problemas do colégio técnico ETEC Bento Quirino.
-O problema a ser resolvido foi em relação à organização dos horários de aula, que no momento da decisão do tema do projeto, estavam causando prejuízos tanto aos alunos quanto aos professores. O principal problema relatado eram os horários que exigiam que o professor estivesse em duas classes ao mesmo tempo, em alguns casos, até em duas escolas diferentes, além da divisão de aulas da mesma matéria de forma a exigir que o professor ficasse por várias horas vagas entre uma aula e outra. Dessa forma, o objetivo do projeto é oferecer um sistema que organize os horários de aula de forma flexível tanto aos alunos e professores, sem exigir uma movimentação exagerada ou desnecessária.
+## Nome do projeto
 
+**KRONOS — Sistema de Gestão e Geração Automática de Horários Escolares (ETEC Bento Quirino)**
 
-## Stack
+---
 
-- Next.js 15 (App Router, Node runtime nas API routes) + TypeScript strict
-- Tailwind CSS v4
-- Prisma ORM + PostgreSQL (Supabase via pooler)
-- bcryptjs (hash de senha), iron-session (cookie httpOnly `kronos_session`), Zod (validacao)
-- Vitest (testes)
+## Integrantes
 
-## Rodando do zero
+- **Fabrício de Araujo Krull** — RM: `20240194`
+- **Gabriel de Carvalho Comparini** — RM: `20240147`
 
-1. **Requisitos:** Node.js 20+ e npm.
-2. **Instalar dependencias:**
+*(Turma do 3º ano de Análise e Desenvolvimento de Sistemas — ETEC Bento Quirino)*
 
+---
+
+## Descrição do projeto
+
+O projeto **KRONOS** (Kronos-043) foi desenvolvido para solucionar os problemas enfrentados na organização dos horários de aula do colégio técnico **ETEC Bento Quirino**.
+
+Antes da solução, a montagem manual das grades curriculares entre múltiplos cursos, turmas, períodos (Matutino, Vespertino e Noturno) e dezenas de professores gerava prejuízos diretos tanto para alunos quanto para docentes. Entre os principais problemas relatados estavam:
+
+- Conflitos em que o mesmo professor era alocado em duas turmas simultaneamente (ou em desacordo com sua disponibilidade em outras escolas/compromissos);
+- Divisão fragmentada das aulas de uma mesma disciplina, obrigando docentes a permanecerem várias janelas vagas entre aulas;
+- Risco de turmas ficarem sem aula ou disciplinas não cumprirem a carga horária semanal prevista;
+- Retrabalho lento e suscetível a erros humanos a cada alteração semestral.
+
+O **KRONOS** centraliza todo o processo em uma aplicação web administrativa monolítica: permite cadastrar cursos, turmas vinculadas a períodos, disciplinas e docentes, registrar a disponibilidade semanal de cada professor em grade interativa, validar impedimentos antes da geração, gerar automaticamente uma grade livre de conflitos, ajustar aulas manualmente com validação em tempo real, versionar horários salvos e exportar grades em PDF prontas para impressão.
+
+---
+
+## Objetivos
+
+- **Automatizar a geração de horários escolares** respeitando integralmente restrições rígidas: disponibilidade de cada docente (ausência de registro conta como indisponível), não duplicação de professor ou turma no mesmo horário, limites de aulas de cada período e cumprimento exato da carga horária semanal das disciplinas.
+- **Eliminar choques de horário e reduzir janelas ociosas**, espalhando as aulas pela semana de forma equilibrada e evitando deslocamentos ou esperas desnecessárias para docentes e alunos.
+- **Oferecer revisão assistida e acionável**, exibindo conflitos com causa, entidades envolvidas e sugestão de correção sempre que uma alocação ou movimentação manual não puder ser feita.
+- **Garantir histórico e rastreabilidade** por meio de versionamento de horários (`v1`, `v2`, ... com status `Rascunho`, `Ativo` e `Arquivado`), sem sobrescrever versões anteriores.
+- **Facilitar a distribuição institucional** com exportação de PDFs tabulares em formato A4 paisagem por grade completa, curso/turma, período ou docente.
+
+---
+
+## Metodologia
+
+O desenvolvimento seguiu uma abordagem iterativa orientada por especificação técnica única ([`docs/SPEC-KRONOS.md`](docs/SPEC-KRONOS.md)), dividida em etapas claras:
+
+1. **Levantamento de requisitos e modelagem de domínio:** Mapeamento das restrições reais da ETEC Bento Quirino (cursos, turmas por período, cargas semanais, disponibilidade docente em 4 estados e escopos de impressão) e definição do esquema relacional no Prisma (`User`, `Course`, `ClassGroup`, `Period`, `Teacher`, `TeacherAvailability`, `Subject`, `Schedule` e `ScheduleEntry`).
+2. **Construção da fundação fullstack e segurança:** Estruturação do monólito em Next.js 15 (App Router) com rotas de API padronizadas, validação de entrada com Zod, autenticação administrativa por hash `bcryptjs` e sessão em cookie `httpOnly` assinado (`iron-session`), além de proteção de rotas via `middleware.ts`.
+3. **Desenvolvimento da engine pura de horários:** Implementação do módulo isolado em `src/lib/scheduler` (`generate`, `validateSchedule` e `validateMove`) sem acoplamento a banco ou HTTP, permitindo validação unitária rigorosa das regras de negócio.
+4. **Interface administrativa e exportação em PDF:** Construção das páginas de painel, CRUDs, grade de pintura em massa para disponibilidade docente, visualizador/editor por turma, docente e período, e geração de PDFs server-side com `@react-pdf/renderer`.
+5. **Testes automatizados e adaptação para nuvem:** Criação de testes unitários e de integração com Vitest, migração do banco local SQLite para PostgreSQL gerenciado no Supabase e ajuste de build/bundling (`outputFileTracingIncludes` para fontes padrão do `pdfkit` e scripts Prisma) para operação completa na Vercel.
+
+---
+
+## Tecnologias utilizadas
+
+### Banco de Dados
+
+- **PostgreSQL (Supabase):** Banco de dados relacional utilizado em produção para persistência de todo o modelo acadêmico, disponibilidades docentes, versões de horários e alocações (`ScheduleEntry`), com chaves estrangeiras, índices compostos por slot (`scheduleId`, `teacherId`, `dayOfWeek`, `lessonNumber`) e restrições de unicidade para impedir colisões em nível de banco.
+- **Prisma ORM (`@prisma/client` / `prisma`):** Camada de acesso a dados tipada em TypeScript com migrações versionadas em [`prisma/migrations`](prisma/migrations) e suporte a conexões serverless na Vercel via `DATABASE_URL` (transaction pooler / PgBouncer, porta `6543`) e `DIRECT_URL` (session pooler, porta `5432`, para migrações).
+
+### Inteligência Artificial (IA) e Automação
+
+- **Orquestração multiagente com IA generativa (Maestri + LLMs):** Durante o desenvolvimento do projeto, foram utilizadas ferramentas de Inteligência Artificial e orquestração multiagente (conforme especificado em [`docs/SPEC-KRONOS.md`](docs/SPEC-KRONOS.md)), dividindo responsabilidades entre arquitetura/APIs, engine de alocação, interface visual, geração de PDF e suíte de QA/testes automatizados, com consulta técnica à documentação de bibliotecas via servidor MCP Context7.
+- **Motor determinístico de satisfação de restrições (núcleo em produção):** No tempo de execução da aplicação, o KRONOS utiliza um algoritmo próprio determinístico em TypeScript (`src/lib/scheduler/generator.ts`) baseado em **backtracking cronológico com heurística de grau (disciplinas de maior carga primeiro), espalhamento semanal e reparo de conflitos**. Essa escolha garante que as grades geradas sejam 100% reprodutíveis, rápidas e estritamente auditáveis contra todas as regras da escola, sem risco de inconsistências probabilísticas.
+
+### Stack da Aplicação (Monólito Web)
+
+- **Framework Fullstack:** Next.js 15 (App Router, Server & Client Components, API Routes em runtime Node.js) + React 19 + TypeScript (`strict`).
+- **Estilização:** Tailwind CSS v4 com tokens visuais dark-first e tipografia `Inter` + `JetBrains Mono`.
+- **Segurança e Validação:** `bcryptjs` (hash de senha), `iron-session` (sessão criptografada em cookie `httpOnly` `kronos_session`), `zod` (validação de payloads e envelopes de erro padronizados).
+- **Exportação PDF:** `@react-pdf/renderer` (renderização tabular A4 paisagem server-side).
+- **Testes:** Vitest (testes unitários em `src/**/*.test.ts` e integração end-to-end em `tests/api/**`).
+
+---
+
+## Arquitetura do Monólito
+
+Todo o projeto roda em uma única aplicação Next.js implantável diretamente na Vercel:
+
+```text
+prisma/
+  schema.prisma                 Modelo relacional PostgreSQL (Supabase)
+  migrations/                   Migrações SQL versionadas
+scripts/
+  seed.ts                       Seed opcional de dados de exemplo
+src/
+  middleware.ts                 Proteção de /admin/** e /api/** (exceto /api/auth/login)
+  app/
+    page.tsx                    Landing page pública
+    login/page.tsx              Tela de login administrativo
+    admin/**                    Painel administrativo (cursos, turmas, períodos, disciplinas, docentes, gerar, horários)
+    api/**                      Backend REST integrado (CRUDs, auth, geração, ajuste, exportação PDF)
+  components/kronos/            Componentes de UI, grades interativas e cliente HTTP
+  lib/
+    auth.ts / session.ts        Autenticação isolada e sessão iron-session
+    db.ts                       Singleton PrismaClient
+    errors.ts / api-helpers.ts  Envelope único de erros e parsers
+    validation.ts               Schemas Zod
+    scheduler/                  Engine pura (generate, validateSchedule, validateMove)
+    pdf/                        Montagem tabular e renderização @react-pdf/renderer
+```
+
+---
+
+## Deploy na Vercel
+
+O projeto é um monólito Next.js + Prisma pronto para deploy completo na Vercel com banco PostgreSQL no Supabase (ou Neon/Vercel Postgres):
+
+1. **Banco de dados PostgreSQL:**
+   Configure `DATABASE_URL` (pooler porta `6543`, `?pgbouncer=true`) e `DIRECT_URL` (porta `5432`).
+   Aplique o schema no banco antes do primeiro uso:
    ```bash
-   npm install
+   npx prisma migrate deploy
    ```
-
-3. **Configurar ambiente** — copie `.env.example` para `.env` e preencha:
-
-   ```bash
-   DATABASE_URL="postgresql://postgres.<SEU_PROJETO_SUPABASE>:<SUA_SENHA>@aws-0-us-west-2.pooler.supabase.com:6543/postgres?pgbouncer=true"
-   DIRECT_URL="postgresql://postgres.<SEU_PROJETO_SUPABASE>:<SUA_SENHA>@aws-0-us-west-2.pooler.supabase.com:5432/postgres"
-   AUTH_USERNAME="seu_usuario_admin"
-   AUTH_PASSWORD_HASH=\$2b\$10\$...60.caracteres.escaped...
-   SESSION_SECRET="<segredo aleatorio com >= 32 caracteres>"
-   NODE_ENV=development
-   PORT=3000
-   ```
-
-   **Nota sobre o banco (Supabase/PostgreSQL):** as migracoes Prisma rodam via `DIRECT_URL` (session pooler, porta **5432**), enquanto o runtime da aplicacao usa `DATABASE_URL` (transaction pooler / pgbouncer, porta **6543**).
-
-   Gere um hash bcrypt da sua senha (a senha nunca fica em texto puro no env):
-
-   ```bash
-   node -e "console.log(require('bcryptjs').hashSync('suaSenhaForte', 10))"
-   ```
-
-   **IMPORTANTE — como gravar o hash no `.env`:** o Next.js expande referencias `$VAR` dentro dos valores do `.env` (dotenv-expand), e um hash bcrypt contem varios `$`. Grave o hash escapando cada `$` como `\$` e SEM aspas envolvendo o valor:
-
-   ```bash
-   AUTH_PASSWORD_HASH=\$2b\$10\$Nt6...
-   ```
-
-   Aspas simples NAO protegem (a expansao acontece mesmo dentro delas). O valor carregado em runtime sai limpo: exatamente 60 caracteres, comecando com `$2b$10$`, sem barras invertidas. Se gravar sem escape, o valor chega corrompido ao servidor e o login falha. Para conferir o que o Next realmente le:
-
-   ```bash
-   node -e "require('@next/env').loadEnvConfig('.'); const b=require('bcryptjs'); b.compare('suaSenhaForte', process.env.AUTH_PASSWORD_HASH).then(r=>console.log('hash ok:', r, '| len:', process.env.AUTH_PASSWORD_HASH.length))"
-   ```
-
-   Gere um segredo de sessao aleatorio:
-
-   ```bash
-   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-   ```
-
-   `.env` esta fora do git. Credenciais vivem SOMENTE em variaveis de ambiente.
-
-4. **Migrar o banco:**
-
-   ```bash
-   npm run db:migrate
-   ```
-
-5. **(Opcional) Popular dados de exemplo** — 1 curso (Informatica/INF), 3 periodos x 6 aulas, 2 turmas, ~6 disciplinas e 3 docentes com disponibilidade parcial:
-
+   *(Opcional) Para popular dados de exemplo iniciais:*
    ```bash
    npm run db:seed
    ```
+2. **Variáveis de ambiente na Vercel (`Project Settings → Environment Variables`):**
+   - `DATABASE_URL` — URL PostgreSQL (transaction pooler)
+   - `DIRECT_URL` — URL PostgreSQL direta (session pooler)
+   - `AUTH_USERNAME` — usuário administrativo para login (ex.: `admin`)
+   - `AUTH_PASSWORD_HASH` — hash bcrypt da senha de acesso (gerado com `bcryptjs`, cost 10)
+   - `SESSION_SECRET` — string aleatória com pelo menos 32 caracteres
+3. **Build na Vercel:**
+   O script `postinstall` executa `prisma generate` e o build (`npm run build`) executa `prisma generate && next build`. Em `next.config.ts`, `outputFileTracingIncludes` inclui `./node_modules/pdfkit/js/standard-fonts/**/*` para que a rota `/api/export/pdf` funcione corretamente em funções serverless.
 
-   O seed limpa e recria os dados de exemplo a cada execucao e NAO cria usuario (o usuario vem do env). Como o banco e Postgres (Supabase, compartilhado/producao), evite limpar manualmente; rode o seed apenas quando for intencional.
+---
 
-6. **Desenvolvimento:**
+## Rodando localmente do zero
 
+1. **Requisitos:** Node.js 20+ e npm.
+2. **Instalar dependências:**
+   ```bash
+   npm install
+   ```
+3. **Configurar ambiente:** copie `.env.example` para `.env` e preencha:
+   ```env
+   DATABASE_URL="postgresql://postgres.<SEU_PROJETO_SUPABASE>:<SUA_SENHA>@aws-0-us-west-2.pooler.supabase.com:6543/postgres?pgbouncer=true"
+   DIRECT_URL="postgresql://postgres.<SEU_PROJETO_SUPABASE>:<SUA_SENHA>@aws-0-us-west-2.pooler.supabase.com:5432/postgres"
+   AUTH_USERNAME=admin
+   AUTH_PASSWORD_HASH=\$2b\$10\$...60.caracteres.com.cifrao.escapado...
+   SESSION_SECRET=<segredo_aleatorio_com_pelo_menos_32_caracteres>
+   NODE_ENV=development
+   PORT=3000
+   ```
+   Gere o hash bcrypt da sua senha:
+   ```bash
+   node -e "console.log(require('bcryptjs').hashSync('suaSenhaForte', 10))"
+   ```
+   **Nota sobre `.env` local vs. Vercel:** localmente o Next.js expande `$VAR` via `dotenv-expand`, então no arquivo `.env` escape cada `$` como `\$` (sem aspas). Na Vercel Dashboard, cole o hash normal (`$2b$10$...`) — o código em `src/lib/auth.ts` normaliza ambos os formatos automaticamente.
+
+   Gere um segredo de sessão aleatório:
+   ```bash
+   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+   ```
+4. **Aplicar migrações no banco:**
+   ```bash
+   npm run db:deploy
+   ```
+5. **(Opcional) Popular dados de exemplo:**
+   ```bash
+   npm run db:seed
+   ```
+6. **Iniciar em desenvolvimento ou produção:**
    ```bash
    npm run dev
-   ```
-
-7. **Build de producao:**
-
-   ```bash
+   # ou
    npm run build && npm start
    ```
 
+---
+
 ## Scripts
 
-| Script | Descricao |
+| Script | Descrição |
 |---|---|
 | `npm run dev` | Servidor de desenvolvimento |
-| `npm run build` | `prisma generate` + build de producao |
-| `npm start` | Servidor de producao |
-| `npm run db:migrate` | Migracoes Prisma (desenvolvimento) |
+| `npm run build` | `prisma generate` + build de produção |
+| `npm start` | Servidor de produção |
+| `npm run db:migrate` | Migrações Prisma em desenvolvimento |
+| `npm run db:deploy` | Aplica migrações Prisma em produção |
+| `npm run db:push` | Sincroniza schema Prisma diretamente no banco |
 | `npm run db:seed` | Seed de dados de exemplo |
 | `npm run db:studio` | Prisma Studio |
-| `npm test` | Testes (Vitest) |
+| `npm test` | Testes unitários (Vitest) |
+| `npm run test:integration` | Testes de integração de API (`tests/api/**`) |
 
-## Autenticacao
+---
 
-Conta unica administrativa temporaria, isolada em `src/lib/auth.ts`:
+## Autenticação
 
-- Usuario/senha comparados contra `AUTH_USERNAME` / `AUTH_PASSWORD_HASH` (bcryptjs).
-- Sessao em cookie httpOnly assinado (`kronos_session`, iron-session) com TTL de 8h.
-- `src/middleware.ts` protege `/admin/**` e `/api/**` (exceto `POST /api/auth/login`); sem sessao, APIs recebem 401 padronizado e paginas admin sao redirecionadas para `/login`.
-- Falha de login retorna mensagem generica "Credenciais invalidas"; senha nunca e logada.
-- Para trocar por sistema real de usuarios futuramente, substitua apenas `src/lib/auth.ts` + o schema de `User`.
+Conta única administrativa configurada via variáveis de ambiente e isolada em `src/lib/auth.ts`:
+
+- Usuário e senha validados contra `AUTH_USERNAME` e `AUTH_PASSWORD_HASH` (`bcryptjs`, comparação em tempo constante).
+- Sessão criptografada em cookie `httpOnly` (`kronos_session`, `iron-session`) com TTL de 8 horas.
+- `src/middleware.ts` protege `/admin/**` (redireciona para `/login`) e `/api/**` exceto `POST /api/auth/login` (retorna `401 AUTH_ERROR`).
+- Credenciais nunca são armazenadas em texto puro nem expostas no código ou no cliente.
+
+---
 
 ## Contrato de API
 
-Envelope unico de erro: `{ "error": { "code": "VALIDATION_ERROR|CONFLICT|AUTH_ERROR|SYSTEM_ERROR", "message": "...", "details": {} } }` (HTTP 400/409/401/500; nunca vaza stack).
+Envelope único de erro:
+`{ "error": { "code": "VALIDATION_ERROR|CONFLICT|AUTH_ERROR|SYSTEM_ERROR", "message": "...", "details": {} } }`
 
-| Metodo & Rota | Descricao |
+| Método & Rota | Descrição |
 |---|---|
-| `POST /api/auth/login` | `{username,password}` → cookie httpOnly |
-| `POST /api/auth/logout` | Encerra sessao |
-| `GET /api/auth/me` | `{authenticated,username}` |
-| `GET/POST /api/courses`, `PATCH/DELETE /api/courses/[id]` | CRUD cursos |
-| `GET(?courseId=)/POST /api/class-groups`, `PATCH/DELETE /api/class-groups/[id]` | CRUD turmas |
-| `GET /api/periods`, `PATCH/DELETE /api/periods/[id]` | Periodos (lessonsCount configuravel) |
-| `GET(?courseId=)/POST /api/subjects`, `PATCH/DELETE /api/subjects/[id]` | CRUD disciplinas |
-| `GET/POST /api/teachers`, `PATCH/DELETE /api/teachers/[id]` | CRUD docentes |
-| `GET/PUT /api/teachers/[id]/availability` | PUT = grade completa (bulk replace) |
-| `POST /api/schedules/generate` | Roda a engine real (`src/lib/scheduler`) sobre o contexto do banco; `ok=true` persiste Schedule DRAFT + entries e retorna 201 com `{ok,scheduleId,entries,conflicts,stats}`; `ok=false` retorna 200 com o GenerateResult (conflitos detalhados) SEM persistir nada |
-| `GET/POST /api/schedules`, `GET/PATCH/DELETE /api/schedules/[id]` | Listar/criar/abrir/status/arquivar. POST com `sourceScheduleId` cria nova VERSAO (`version = origem.version + 1`), copia entradas da origem (ou usa `entries` recebidas) e deixa a versao anterior intacta e recuperavel |
-| `GET /api/schedules/preview-context` | Retorna o `GenerationContext` montado do banco (mesmo builder do generate) |
-| `PATCH /api/schedules/[id]/entries/[entryId]` | Move entrada `{dayOfWeek,lessonNumber}`; valida via `validateMove` da engine contra o contexto completo; invalido → 409 + conflitos detalhados |
-
-Notas de comportamento:
-
-- Delecoes com registros vinculados retornam `409 CONFLICT` (nunca destroem dados silenciosamente).
-- Versionamento: cada salvamento de nova versao cria um novo registro de Schedule (v+1); versoes anteriores permanecem listaveis e recuperaveis pelos proprios endpoints — nunca ha destruicao silenciosa. (Versionamento completo com diff esta fora do escopo atual.)
-- Escolha de contrato do generate: resultado com `ok=false` NAO e erro de requisicao — a engine completou e aponta conflitos/acoes no tipo `GenerateResult`; por isso retorna 200 com o resultado tipado em vez de envelope de erro, e nao persiste horario parcial.
-- O movimento de entradas passa pela engine (`validateMove`): professor duplicado no slot, turma duplicada, docente sem disponibilidade (ausencia de registro = INDISPONIVEL), limite de aulas do periodo e vinculos disciplina/turma/docente.
-- `POST /api/export/pdf` sera implementada pelo modulo de PDF.
-
-## Estrutura relevante
-
-```
-prisma/schema.prisma        modelo de dados (contrato SPEC secao 5)
-scripts/seed.ts             seed opcional de dados de exemplo
-src/middleware.ts           protecao de rotas
-src/lib/db.ts               cliente Prisma singleton
-src/lib/session.ts          iron-session
-src/lib/auth.ts             autenticacao (isolada p/ troca futura)
-src/lib/errors.ts           ApiError + envelope unico
-src/lib/api-helpers.ts      helpers de rota (jsonOk/handleApiError/parseJsonBody)
-src/lib/validation.ts       schemas Zod de toda entrada
-src/lib/kronos/types.ts     tipos compartilhados do time (SPEC secao 6)
-src/app/api/**              rotas da API
-```
+| `POST /api/auth/login` | Autentica `{ username, password }` e grava cookie `kronos_session` |
+| `POST /api/auth/logout` | Encerra a sessão |
+| `GET /api/auth/me` | Retorna `{ authenticated, username }` |
+| `GET/POST /api/courses`, `GET/PATCH/DELETE /api/courses/[id]` | CRUD de cursos |
+| `GET(?courseId=)/POST /api/class-groups`, `GET/PATCH/DELETE /api/class-groups/[id]` | CRUD de turmas vinculadas a curso e período |
+| `GET/POST /api/periods`, `GET/PATCH/DELETE /api/periods/[id]` | CRUD de períodos (`number`, `name`, `lessonsCount`) |
+| `GET(?courseId=)/POST /api/subjects`, `GET/PATCH/DELETE /api/subjects/[id]` | CRUD de disciplinas |
+| `GET/POST /api/teachers`, `GET/PATCH/DELETE /api/teachers/[id]` | CRUD de docentes |
+| `GET/PUT /api/teachers/[id]/availability` | Substituição em massa da grade semanal do docente |
+| `GET /api/schedules/preview-context` | Monta e retorna o `GenerationContext` atual do banco |
+| `POST /api/schedules/generate` | Executa `src/lib/scheduler` e persiste `Schedule` DRAFT v1 se `ok=true` |
+| `GET/POST /api/schedules`, `GET/PATCH/DELETE /api/schedules/[id]` | Lista, clona versões (`sourceScheduleId`), altera status e exclui horários |
+| `PATCH /api/schedules/[id]/entries/[entryId]` | Move aula `{ dayOfWeek, lessonNumber }` validando via `validateMove` (`409` em conflito) |
+| `POST /api/export/pdf` | Gera stream `application/pdf` nos escopos `full`, `course`, `period` ou `teacher` |
