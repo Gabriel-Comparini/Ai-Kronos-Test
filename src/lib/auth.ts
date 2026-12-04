@@ -23,10 +23,18 @@ export interface AuthConfig {
   passwordHash: string;
 }
 
+function normalizePasswordHash(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^["']|["']$/g, "")
+    .replace(/\\\$/g, "$");
+}
+
 export function getAuthConfig(): AuthConfig {
-  const username = process.env.AUTH_USERNAME;
-  const passwordHash = process.env.AUTH_PASSWORD_HASH;
-  if (!username || !passwordHash || passwordHash.length < 20) {
+  const username = process.env.AUTH_USERNAME?.trim();
+  const rawHash = process.env.AUTH_PASSWORD_HASH;
+  const passwordHash = rawHash ? normalizePasswordHash(rawHash) : "";
+  if (!username || passwordHash.length < 20) {
     throw systemError(
       "Autenticacao nao configurada: defina AUTH_USERNAME e AUTH_PASSWORD_HASH no ambiente.",
     );

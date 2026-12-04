@@ -50,6 +50,12 @@ export const classGroupPatchSchema = z.object({
   periodId: nonEmptyString(64).optional(),
 });
 
+export const periodCreateSchema = z.object({
+  number: z.number().int().min(1).max(6),
+  name: nonEmptyString(80),
+  lessonsCount: z.number().int().min(1).max(12).optional().default(6),
+});
+
 export const periodPatchSchema = z.object({
   name: nonEmptyString(80).optional(),
   lessonsCount: z.number().int().min(1).max(12).optional(),

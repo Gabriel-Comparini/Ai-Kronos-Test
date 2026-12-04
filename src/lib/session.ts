@@ -1,5 +1,6 @@
 import { getIronSession, type IronSession, type SessionOptions } from "iron-session";
 import { cookies } from "next/headers";
+import { systemError } from "@/lib/errors";
 
 export interface KronosSessionData {
   isLoggedIn: boolean;
@@ -23,7 +24,16 @@ export const sessionOptions: SessionOptions = {
 };
 
 export async function getSession(): Promise<IronSession<KronosSessionData>> {
-  const session = await getIronSession<KronosSessionData>(await cookies(), sessionOptions);
+  const secret = process.env.SESSION_SECRET?.trim() ?? "";
+  if (secret.length < 32) {
+    throw systemError(
+      "Sessao nao configurada: defina SESSION_SECRET com pelo menos 32 caracteres no ambiente.",
+    );
+  }
+  const session = await getIronSession<KronosSessionData>(await cookies(), {
+    ...sessionOptions,
+    password: secret,
+  });
   if (!session.isLoggedIn) {
     session.isLoggedIn = false;
     session.username = "";
