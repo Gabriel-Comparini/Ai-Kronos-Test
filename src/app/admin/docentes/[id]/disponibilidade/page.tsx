@@ -8,6 +8,7 @@ import {
   api,
   useApi,
   type AvailabilitySlotDTO,
+  type PeriodDTO,
   type TeacherDTO,
 } from "@/components/kronos/api";
 import {
@@ -24,13 +25,17 @@ export default function DisponibilidadePage() {
   const params = useParams<{ id: string }>();
   const teacherId = params.id;
   const teachersQuery = useApi<TeacherDTO[]>("/api/teachers");
+  const periodsQuery = useApi<PeriodDTO[]>("/api/periods");
   const slotsQuery = useApi<AvailabilitySlotDTO[]>(
     teacherId ? `/api/teachers/${teacherId}/availability` : null,
   );
   const toast = useToast();
 
   const teacher = teachersQuery.data?.find((t) => t.id === teacherId);
-  const lessonsCount = 6;
+  const lessonsCount = Math.max(
+    6,
+    ...(periodsQuery.data?.map((p) => p.lessonsCount) ?? [6]),
+  );
 
   const stored = useMemo(() => {
     const map: Record<string, AvailabilityStatus> = {};
@@ -48,15 +53,19 @@ export default function DisponibilidadePage() {
     if (!slotsQuery.loading) setDraft({ ...stored });
   }, [slotsQuery.loading, stored]);
 
-  const ready = !teachersQuery.loading && !slotsQuery.loading && draft !== null;
+  const ready =
+    !teachersQuery.loading &&
+    !periodsQuery.loading &&
+    !slotsQuery.loading &&
+    draft !== null;
 
-  if (teachersQuery.error || slotsQuery.error) {
+  if (teachersQuery.error || periodsQuery.error || slotsQuery.error) {
     return (
       <div className="flex flex-col gap-6 py-6">
         <Skeleton className="h-5 w-40" />
         <EmptyState
           title="Não foi possível carregar a disponibilidade"
-          description={teachersQuery.error ?? slotsQuery.error ?? ""}
+          description={teachersQuery.error ?? periodsQuery.error ?? slotsQuery.error ?? ""}
           action={
             <Link href="/admin/docentes">
               <Button variant="secondary">Ver docentes</Button>

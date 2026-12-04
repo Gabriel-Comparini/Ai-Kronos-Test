@@ -11,7 +11,7 @@ export default function AdminError({
   return (
     <div className="py-10">
       <ErrorState
-        description="A tela não pôde ser renderizada. Os dados locais podem estar corrompidos — tente novamente ou restaure os dados de exemplo recarregando após limpar o armazenamento."
+        description="Não foi possível renderizar esta tela. Tente novamente ou recarregue a página."
         onRetry={reset}
       />
     </div>

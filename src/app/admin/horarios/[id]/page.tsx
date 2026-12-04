@@ -8,6 +8,7 @@ import type {
   DayOfWeek,
   GenerationContext,
   ScheduleEntryDTO,
+  ScheduleStatus,
   SlotRef,
 } from "@/lib/kronos/types";
 import {
@@ -22,7 +23,6 @@ import {
 } from "@/components/kronos/conflict-list";
 import {
   DAY_ORDER,
-  DAY_SHORT,
   validateMove,
   validateSchedule,
 } from "@/components/kronos/scheduler-client";
@@ -82,74 +82,78 @@ function deriveFlaggedEntries(
   return flagged;
 }
 
+function getPdfTargetOptions(
+  pdfScope: PdfScope,
+  ctx: GenerationContext,
+): Array<{ value: string; label: string }> {
+  if (pdfScope === "course") {
+    return ctx.courses.map((c) => ({ value: c.id, label: c.name }));
+  }
+  if (pdfScope === "period") {
+    return ctx.periods.map((p) => ({
+      value: p.id,
+      label: `Período ${p.number}`,
+    }));
+  }
+  if (pdfScope === "teacher") {
+    return ctx.teachers.map((t) => ({ value: t.id, label: t.name }));
+  }
+  return [];
+}
+
 function PeriodComposite({
   ctx,
+  periodId,
   entries,
+  flagged,
 }: {
   ctx: GenerationContext;
+  periodId: string;
   entries: ScheduleEntryDTO[];
+  flagged: ReadonlySet<string>;
 }) {
-  const maxLesson = Math.max(6, ...ctx.periods.map((p) => p.lessonsCount));
+  const period = ctx.periods.find((p) => p.id === periodId);
+  const lessonsCount = Math.max(1, period?.lessonsCount ?? 6);
+  const periodGroups = ctx.classGroups.filter((g) => g.periodId === periodId);
+
+  if (periodGroups.length === 0) {
+    return (
+      <div className="rounded-xl bg-carbon shadow-card">
+        <EmptyState
+          title="Nenhuma turma neste período"
+          description="Vincule turmas a este período na tela de Turmas para visualizar as grades consolidadas."
+        />
+      </div>
+    );
+  }
+
   return (
-    <div className="overflow-x-auto rounded-xl bg-carbon shadow-card">
-      <table className="w-full min-w-[720px] border-collapse text-left">
-        <caption className="sr-only">Visão consolidada do período</caption>
-        <thead>
-          <tr>
-            <th
-              scope="col"
-              className="w-14 border-b border-graphite px-2 py-3 text-center text-caption font-medium text-ash"
-            >
-              Aula
-            </th>
-            {ctx.classGroups.map((group) => (
-              <th
-                key={group.id}
-                scope="col"
-                className="border-b border-l border-graphite px-2 py-3 text-[13px] font-medium text-paper"
-              >
-                {group.name}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {Array.from({ length: maxLesson }, (_, i) => i + 1).map((lesson) => (
-            <tr key={lesson}>
-              <th
-                scope="row"
-                className="num-tabular border-b border-graphite px-2 py-1.5 text-center text-caption text-fog"
-              >
-                {lesson}ª
-              </th>
-              {ctx.classGroups.map((group) => {
-                const entry = entries.find(
-                  (e) =>
-                    e.classGroupId === group.id && e.lessonNumber === lesson,
-                );
-                return (
-                  <td
-                    key={group.id}
-                    title={entry ? `${entry.subjectName} — ${entry.teacherName}` : undefined}
-                    className="border-b border-l border-graphite p-1 align-top"
-                  >
-                    {entry ? (
-                      <div className="min-h-[42px] rounded-md bg-white/[0.035] p-2">
-                        <p className="truncate text-[12px] font-medium leading-tight text-paper">
-                          {entry.subjectName}
-                        </p>
-                        <p className="mt-0.5 truncate text-caption leading-tight text-fog">
-                          {DAY_SHORT[entry.dayOfWeek]} · {entry.teacherName.split(" ")[0]}
-                        </p>
-                      </div>
-                    ) : null}
-                  </td>
-                );
-              })}
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <div className="flex flex-col gap-6">
+      {periodGroups.map((group) => {
+        const course = ctx.courses.find((c) => c.id === group.courseId);
+        const groupEntries = entries.filter((e) => e.classGroupId === group.id);
+        return (
+          <section key={group.id} className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-[14px] font-medium text-paper">{group.name}</h2>
+              {course && (
+                <span className="rounded-[4px] bg-white/[0.05] px-1.5 py-0.5 font-mono text-caption text-fog">
+                  {course.code}
+                </span>
+              )}
+              <span className="num-tabular text-caption text-ash">
+                {groupEntries.length} aula(s)
+              </span>
+            </div>
+            <ScheduleGrid
+              caption={`Grade semanal da turma ${group.name}`}
+              lessonsCount={lessonsCount}
+              entries={groupEntries}
+              conflictEntryIds={flagged}
+            />
+          </section>
+        );
+      })}
     </div>
   );
 }
@@ -182,6 +186,7 @@ export default function ScheduleDetailPage() {
     conflicts: ConflictItem[];
   } | null>(null);
   const [savingVersion, setSavingVersion] = useState(false);
+  const [updatingStatus, setUpdatingStatus] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [pdfScope, setPdfScope] = useState<PdfScope>("full");
   const [pdfTarget, setPdfTarget] = useState("");
@@ -216,12 +221,17 @@ export default function ScheduleDetailPage() {
   }, [entries, scope, selectedGroupId, selectedTeacherId, selectedPeriodId]);
 
   const lessonsCount = useMemo(() => {
+    if (scope === "group") {
+      const group = ctx?.classGroups.find((g) => g.id === selectedGroupId);
+      const period = group ? ctx?.periods.find((p) => p.id === group.periodId) : undefined;
+      if (period) return Math.max(1, period.lessonsCount);
+    }
     if (scope === "period") {
       const period = ctx?.periods.find((p) => p.id === selectedPeriodId);
-      return Math.max(6, period?.lessonsCount ?? 6);
+      if (period) return Math.max(1, period.lessonsCount);
     }
     return Math.max(6, ...(ctx?.periods.map((p) => p.lessonsCount) ?? [6]));
-  }, [scope, selectedPeriodId, ctx]);
+  }, [scope, selectedGroupId, selectedPeriodId, ctx]);
 
   const allConflicts = useMemo(
     () => (ctx && entries ? validateSchedule(ctx, entries) : []),
@@ -274,6 +284,12 @@ export default function ScheduleDetailPage() {
           prev?.map((e) => (e.id === entryId ? { ...updated } : e)) ?? null,
       );
       setFeedback(null);
+      toast.push({
+        tone: "success",
+        title: "Aula movida",
+        description: `Alocada para ${describeSlot(target.dayOfWeek, target.lessonNumber)}.`,
+      });
+      scheduleQuery.refetch();
       return { ok: true, conflicts: [] };
     } catch (err) {
       if (err instanceof Error && "conflicts" in err) {
@@ -290,6 +306,24 @@ export default function ScheduleDetailPage() {
         description: err instanceof Error ? err.message : undefined,
       });
       return { ok: false, conflicts: [] };
+    }
+  }
+
+  async function updateStatus(nextStatus: ScheduleStatus) {
+    if (!schedule || nextStatus === schedule.status) return;
+    setUpdatingStatus(true);
+    try {
+      await api.patch(`/api/schedules/${schedule.id}`, { status: nextStatus });
+      toast.push({ tone: "success", title: "Status atualizado" });
+      scheduleQuery.refetch();
+    } catch (err) {
+      toast.push({
+        tone: "error",
+        title: "Não foi possível alterar o status",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setUpdatingStatus(false);
     }
   }
 
@@ -413,14 +447,7 @@ export default function ScheduleDetailPage() {
     { key: "period", label: "Por período" },
   ];
 
-  const pdfTargetOptions =
-    pdfScope === "course"
-      ? ctx.courses.map((c) => ({ value: c.id, label: c.name }))
-      : pdfScope === "period"
-        ? ctx.periods.map((p) => ({ value: p.id, label: `Período ${p.number}` }))
-        : pdfScope === "teacher"
-          ? ctx.teachers.map((t) => ({ value: t.id, label: t.name }))
-          : [];
+  const pdfTargetOptions = getPdfTargetOptions(pdfScope, ctx);
 
   return (
     <div className="flex flex-col gap-6">
@@ -446,14 +473,33 @@ export default function ScheduleDetailPage() {
             </div>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2">
-            <Button variant="secondary" onClick={() => setExportOpen(true)}>
+            <Select
+              aria-label="Status do horário"
+              value={schedule.status}
+              disabled={updatingStatus}
+              onChange={(e) => void updateStatus(e.target.value as ScheduleStatus)}
+              className="h-9 w-36 py-0 text-[13px]"
+            >
+              <option value="DRAFT">Rascunho</option>
+              <option value="ACTIVE">Ativo</option>
+              <option value="ARCHIVED">Arquivado</option>
+            </Select>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                const options = getPdfTargetOptions(pdfScope, ctx);
+                if (pdfScope !== "full" && !options.some((o) => o.value === pdfTarget)) {
+                  setPdfTarget(options[0]?.value ?? "");
+                }
+                setExportOpen(true);
+              }}
+            >
               <IconDownload />
               Exportar PDF
             </Button>
             <Button
               variant="primary"
               onClick={saveAsNewVersion}
-              disabled={!dirty}
               loading={savingVersion}
             >
               <IconSave />
@@ -468,8 +514,8 @@ export default function ScheduleDetailPage() {
           className="rounded-lg bg-acid-lime/[0.06] px-3.5 py-2.5 text-caption text-mist"
           role="status"
         >
-          Há ajustes não salvos nesta sessão. Salvar cria a versão{" "}
-          {schedule.version + 1} sem alterar esta.
+          Ajustes manuais aplicados nesta versão. Crie a versão{" "}
+          {schedule.version + 1} quando quiser congelar um novo marco.
         </p>
       )}
 
@@ -581,7 +627,12 @@ export default function ScheduleDetailPage() {
       )}
 
       {scope === "period" ? (
-        <PeriodComposite ctx={ctx} entries={currentEntries} />
+        <PeriodComposite
+          ctx={ctx}
+          periodId={selectedPeriodId}
+          entries={currentEntries}
+          flagged={flagged}
+        />
       ) : (
         <ScheduleGrid
           caption={
@@ -749,8 +800,9 @@ export default function ScheduleDetailPage() {
                 value={option.key}
                 checked={pdfScope === option.key}
                 onChange={() => {
+                  const nextOptions = getPdfTargetOptions(option.key, ctx);
                   setPdfScope(option.key);
-                  setPdfTarget(pdfTargetOptions[0]?.value ?? "");
+                  setPdfTarget(nextOptions[0]?.value ?? "");
                 }}
                 className="accent-acid-lime"
               />

@@ -5,6 +5,24 @@ import type { ConflictItem, GenerationContext } from "@/lib/kronos/types";
 export function precheckContext(ctx: GenerationContext): ConflictItem[] {
   const conflicts: ConflictItem[] = [];
 
+  if (ctx.periods.length === 0) {
+    conflicts.push({
+      kind: "PERIOD_VIOLATION",
+      message: "Nenhum período letivo cadastrado no sistema.",
+      entityIds: [],
+      suggestion: "Acesse Períodos e cadastre ao menos um período antes de gerar.",
+    });
+  }
+
+  if (ctx.classGroups.length === 0) {
+    conflicts.push({
+      kind: "SUBJECT_INCOMPLETE",
+      message: "Nenhuma turma cadastrada para gerar horários.",
+      entityIds: [],
+      suggestion: "Cadastre ao menos uma turma vinculada a um curso e período.",
+    });
+  }
+
   for (const subject of ctx.subjects) {
     if (!subject.teacherId) {
       conflicts.push({
@@ -27,11 +45,20 @@ export function precheckContext(ctx: GenerationContext): ConflictItem[] {
 
   sortedGroups.forEach((group) => {
     const period = ctx.periods.find((p) => p.id === group.periodId);
-    const capacity = 6 * (period?.lessonsCount ?? 0);
+    if (!period) {
+      conflicts.push({
+        kind: "PERIOD_VIOLATION",
+        message: `A turma ${group.name} está vinculada a um período inválido ou removido.`,
+        entityIds: [group.id],
+        suggestion: "Edite a turma e vincule-a a um período cadastrado.",
+      });
+      return;
+    }
+    const capacity = 6 * period.lessonsCount;
     const demand = ctx.subjects
       .filter((s) => s.courseId === group.courseId && s.teacherId)
       .reduce((acc, s) => acc + s.weeklyLessons, 0);
-    const periodLabel = period ? `do período ${period.number}` : "sem período definido";
+    const periodLabel = `do período ${period.number}`;
 
     if (demand === 0) {
       conflicts.push({
